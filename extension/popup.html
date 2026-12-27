@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TaskFlow Collector</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <div class="container">
+    <header class="header">
+      <div class="logo-box">TF</div>
+      <div>
+        <h1>TaskFlow Collector</h1>
+        <p class="subtitle">Lưu công việc thủ công (không crawl ngầm)</p>
+      </div>
+    </header>
+
+    <form id="configForm" class="form">
+      <div class="field">
+        <label for="backendUrl">Backend URL</label>
+        <input
+          type="url"
+          id="backendUrl"
+          placeholder="http://localhost:4000"
+          autocomplete="off"
+          required
+        />
+      </div>
+
+      <div class="field">
+        <label for="apiToken">API Token cá nhân</label>
+        <div class="token-row">
+          <input
+            type="password"
+            id="apiToken"
+            placeholder="tf_..."
+            autocomplete="off"
+            required
+          />
+          <button type="button" id="toggleTokenBtn" class="icon-btn" title="Hiện/ẩn token">
+            Hiện
+          </button>
+        </div>
+        <span class="hint">Copy từ trang <strong>Cài đặt</strong> trên Web App TaskFlow.</span>
+      </div>
+
+      <div class="actions">
+        <button type="submit" id="saveBtn" class="btn btn-primary">Lưu cấu hình</button>
+        <button type="button" id="testBtn" class="btn btn-secondary">Kiểm tra kết nối</button>
+      </div>
+    </form>
+
+    <div id="statusBox" class="status hidden" role="status" aria-live="polite"></div>
+
+    <div class="divider"></div>
+
+    <button type="button" id="injectBtn" class="btn btn-outline full-width">
+      Bật nút "Lưu vào lịch trình" trên tab này
+    </button>
+    <p class="footnote">
+      Mẹo: Mở trang danh sách công việc rồi nhấn nút trên nếu domain chưa nằm trong <code>manifest.json</code>.
+    </p>
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>

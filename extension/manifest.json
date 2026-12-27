@@ -1,0 +1,37 @@
+{
+  "manifest_version": 3,
+  "name": "TaskFlow Collector",
+  "version": "1.0.0",
+  "description": "Chủ động lưu công việc từ trang nguồn vào lịch trình TaskFlow chỉ với 1 cú nhấp (không crawl ngầm).",
+  "permissions": ["activeTab", "storage", "scripting"],
+  "host_permissions": [
+    "https://your-source-domain.example.com/*",
+    "http://localhost:4000/*",
+    "http://127.0.0.1:4000/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "TaskFlow Collector",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://your-source-domain.example.com/*"],
+      "css": ["content.css"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

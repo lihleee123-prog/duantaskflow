@@ -1,0 +1,27 @@
+# Dependencies
+node_modules/
+
+# Environment secrets — KHÔNG commit lên git
+.env
+.env.local
+.env.*.local
+
+# Build outputs
+dist/
+build/
+
+# Logs
+*.log
+npm-debug.log*
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Editor
+.vscode/settings.json
+.idea/
+
+# Temp
+*.tmp
+*.temp

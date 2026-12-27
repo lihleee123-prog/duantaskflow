@@ -1,0 +1,312 @@
+/* Scoped styles for TaskFlow Collector injected UI (prefix: tf-ext-) */
+
+.tf-ext-save-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  margin-left: 8px;
+  border: 1px solid #4f46e5;
+  border-radius: 7px;
+  background: #4f46e5;
+  color: #ffffff;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+  transition: background 0.15s ease, transform 0.1s ease;
+  white-space: nowrap;
+}
+
+.tf-ext-save-btn:hover:not(:disabled) {
+  background: #4338ca;
+}
+
+.tf-ext-save-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.tf-ext-save-btn:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+.tf-ext-save-btn.tf-ext-saved {
+  background: #16a34a;
+  border-color: #16a34a;
+}
+
+.tf-ext-save-btn.tf-ext-duplicate {
+  background: #d97706;
+  border-color: #d97706;
+}
+
+/* Floating Quick-Capture Button */
+.tf-ext-fab-wrap {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 2147483645;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 10px;
+}
+
+.tf-ext-fab {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 10px 14px;
+  border: none;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #4f46e5, #6366f1);
+  color: #ffffff;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif;
+  font-size: 13px;
+  font-weight: 600;
+  box-shadow: 0 10px 25px rgba(79, 70, 229, 0.35);
+  cursor: pointer;
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+  white-space: nowrap;
+}
+
+.tf-ext-fab:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 14px 30px rgba(79, 70, 229, 0.42);
+}
+
+/* Nút "Lưu tất cả mục" */
+.tf-ext-save-all-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border: 2px solid #4f46e5;
+  border-radius: 999px;
+  background: #ffffff;
+  color: #4f46e5;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif;
+  font-size: 12px;
+  font-weight: 700;
+  box-shadow: 0 6px 18px rgba(79, 70, 229, 0.18);
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
+  white-space: nowrap;
+}
+
+.tf-ext-save-all-btn:hover:not(:disabled) {
+  background: #eef2ff;
+  transform: translateY(-2px);
+  box-shadow: 0 10px 24px rgba(79, 70, 229, 0.25);
+}
+
+.tf-ext-save-all-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.tf-ext-save-all-btn:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+.tf-ext-save-all-btn.tf-ext-saved-all {
+  background: #dcfce7;
+  border-color: #16a34a;
+  color: #15803d;
+}
+
+.tf-ext-save-all-btn.tf-ext-duplicate {
+  background: #fef3c7;
+  border-color: #d97706;
+  color: #92400e;
+}
+
+/* Toast Stack */
+.tf-ext-toast-container {
+  position: fixed;
+  top: 18px;
+  right: 18px;
+  z-index: 2147483647;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 340px;
+  pointer-events: none;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif;
+}
+
+.tf-ext-toast {
+  pointer-events: auto;
+  padding: 11px 14px;
+  border-radius: 10px;
+  font-size: 13px;
+  line-height: 1.4;
+  color: #ffffff;
+  background: #1e293b;
+  box-shadow: 0 10px 25px rgba(15, 23, 42, 0.25);
+  border-left: 4px solid #6366f1;
+  animation: tf-ext-slide-in 0.2s ease-out;
+}
+
+.tf-ext-toast-title {
+  font-weight: 700;
+  margin-bottom: 2px;
+}
+
+.tf-ext-toast-body {
+  font-size: 12px;
+  opacity: 0.92;
+  word-break: break-word;
+}
+
+.tf-ext-toast.loading {
+  border-left-color: #38bdf8;
+}
+
+.tf-ext-toast.success {
+  background: #065f46;
+  border-left-color: #34d399;
+}
+
+.tf-ext-toast.duplicate {
+  background: #92400e;
+  border-left-color: #fbbf24;
+}
+
+.tf-ext-toast.error {
+  background: #991b1b;
+  border-left-color: #f87171;
+}
+
+@keyframes tf-ext-slide-in {
+  from {
+    opacity: 0;
+    transform: translateX(20px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+/* Quick Capture Modal */
+.tf-ext-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483646;
+  background: rgba(15, 23, 42, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif;
+}
+
+.tf-ext-modal {
+  width: 100%;
+  max-width: 420px;
+  background: #ffffff;
+  color: #0f172a;
+  border-radius: 14px;
+  box-shadow: 0 20px 50px rgba(15, 23, 42, 0.3);
+  overflow: hidden;
+}
+
+.tf-ext-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 18px;
+  border-bottom: 1px solid #e2e8f0;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.tf-ext-modal-close {
+  border: none;
+  background: transparent;
+  font-size: 20px;
+  line-height: 1;
+  color: #64748b;
+  cursor: pointer;
+}
+
+.tf-ext-modal-body {
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+.tf-ext-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.tf-ext-field label {
+  font-size: 12px;
+  font-weight: 600;
+  color: #334155;
+}
+
+.tf-ext-field input,
+.tf-ext-field textarea,
+.tf-ext-field select {
+  padding: 8px 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  font-size: 13px;
+  color: #0f172a;
+  background: #ffffff;
+  font-family: inherit;
+}
+
+.tf-ext-field textarea {
+  resize: vertical;
+  min-height: 60px;
+}
+
+.tf-ext-row {
+  display: grid;
+  grid-template-columns: 1.4fr 1fr;
+  gap: 10px;
+}
+
+.tf-ext-modal-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 18px;
+  background: #f8fafc;
+  border-top: 1px solid #e2e8f0;
+}
+
+.tf-ext-btn-cancel {
+  padding: 8px 14px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #334155;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.tf-ext-btn-submit {
+  padding: 8px 16px;
+  border: none;
+  border-radius: 8px;
+  background: #4f46e5;
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.tf-ext-btn-submit:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}

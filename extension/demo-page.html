@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Trang mẫu công việc - Test TaskFlow Extension</title>
+  <style>
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif;
+      background: #f1f5f9;
+      color: #0f172a;
+      margin: 0;
+      padding: 32px 16px;
+    }
+    .wrapper {
+      max-width: 780px;
+      margin: 0 auto;
+    }
+    h1 {
+      margin: 0 0 6px;
+      font-size: 24px;
+    }
+    .lead {
+      color: #475569;
+      font-size: 14px;
+      margin-bottom: 24px;
+    }
+    .task-item {
+      background: #ffffff;
+      border: 1px solid #e2e8f0;
+      border-radius: 12px;
+      padding: 16px 18px;
+      margin-bottom: 12px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 16px;
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+    }
+    .task-title {
+      margin: 0 0 4px;
+      font-size: 16px;
+      font-weight: 700;
+    }
+    .task-desc {
+      margin: 0 0 8px;
+      color: #475569;
+      font-size: 13px;
+    }
+    .meta {
+      display: flex;
+      gap: 12px;
+      font-size: 12px;
+      color: #64748b;
+    }
+    .task-priority {
+      font-weight: 700;
+    }
+    .task-actions {
+      flex-shrink: 0;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrapper">
+    <h1>Danh sách công việc mẫu (Test Extension)</h1>
+    <p class="lead">
+      Mở popup <strong>TaskFlow Collector</strong> và bấm <em>Bật nút "Lưu vào lịch trình" trên tab này</em> để thấy nút xuất hiện ngay cạnh từng công việc bên dưới.
+    </p>
+
+    <article class="task-item" data-task-id="DEMO-000">
+      <div>
+        <h3 class="task-title">Xử lý sự cố thanh toán cho khách hàng VIP</h3>
+        <p class="task-desc">Kiểm tra webhook bị timeout và phản hồi trực tiếp trước 17:00 hôm nay.</p>
+        <div class="meta">
+          <span class="task-due" data-due-at="2026-12-27 17:00">Hạn: 27/12/2026 17:00</span>
+          <span class="task-priority" data-task-priority="urgent" style="color:#dc2626">Hỏa tốc</span>
+          <a class="task-link" href="https://example.com/tasks/DEMO-000" target="_blank" rel="noreferrer">Chi tiết</a>
+        </div>
+      </div>
+      <div class="task-actions"></div>
+    </article>
+
+    <article class="task-item" data-task-id="DEMO-001">
+      <div>
+        <h3 class="task-title">Hoàn thiện báo cáo tổng kết quý 4</h3>
+        <p class="task-desc">Tổng hợp số liệu doanh thu, KPI phòng ban và gửi bản nháp PDF cho ban giám đốc.</p>
+        <div class="meta">
+          <span class="task-due" data-due-at="2026-12-28 16:00">Hạn: 28/12/2026 16:00</span>
+          <span class="task-priority" data-task-priority="high">Cao</span>
+          <a class="task-link" href="https://example.com/tasks/DEMO-001" target="_blank" rel="noreferrer">Chi tiết</a>
+        </div>
+      </div>
+      <div class="task-actions"></div>
+    </article>
+
+    <article class="task-item" data-task-id="DEMO-002">
+      <div>
+        <h3 class="task-title">Họp rà soát tiến độ Sprint 14</h3>
+        <p class="task-desc">Kiểm tra các task còn tồn đọng và phân công người phụ trách QA.</p>
+        <div class="meta">
+          <span class="task-due" data-due-at="2026-12-29 09:30">Hạn: 29/12/2026 09:30</span>
+          <span class="task-priority" data-task-priority="medium">Trung bình</span>
+          <a class="task-link" href="https://example.com/tasks/DEMO-002" target="_blank" rel="noreferrer">Chi tiết</a>
+        </div>
+      </div>
+      <div class="task-actions"></div>
+    </article>
+
+    <article class="task-item" data-task-id="DEMO-003">
+      <div>
+        <h3 class="task-title">Cập nhật tài liệu hướng dẫn người dùng</h3>
+        <p class="task-desc">Bổ sung ảnh chụp màn hình mới và FAQ cài đặt extension.</p>
+        <div class="meta">
+          <span class="task-due" data-due-at="2026-12-30 17:00">Hạn: 30/12/2026 17:00</span>
+          <span class="task-priority" data-task-priority="low">Thấp</span>
+          <a class="task-link" href="https://example.com/tasks/DEMO-003" target="_blank" rel="noreferrer">Chi tiết</a>
+        </div>
+      </div>
+      <div class="task-actions"></div>
+    </article>
+  </div>
+</body>
+</html>

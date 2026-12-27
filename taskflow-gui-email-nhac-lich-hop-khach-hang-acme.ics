@@ -1,0 +1,33 @@
+BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//TaskFlow//Personal Schedule Manager//VI
+CALSCALE:GREGORIAN
+METHOD:PUBLISH
+X-WR-CALNAME:TaskFlow Schedule
+X-WR-TIMEZONE:Asia/Ho_Chi_Minh
+BEGIN:VEVENT
+UID:d8cf9dee-755a-4d27-aed1-4b5e70d10337@taskflow.local
+DTSTAMP:20261227T085205Z
+DTSTART:20261227T070000Z
+DTEND:20261227T073000Z
+SUMMARY:Gửi email nhắc lịch họp khách hàng ACME
+DESCRIPTION:Đính kèm agenda và link Google Meet buổi demo sáng thứ
+  Hai.\nMức độ ưu tiên: Trung bình\nHạn (UTC+7): 14:00 - 27/12/20
+ 26\nNguồn: https://mail.example.com/drafts/acme
+PRIORITY:5
+STATUS:CONFIRMED
+URL:https://mail.example.com/drafts/acme
+BEGIN:VALARM
+TRIGGER:-P1D
+ACTION:DISPLAY
+DESCRIPTION:Nhắc lịch (còn 1 ngày): Gửi email nhắc lịch họp k
+ hách hàng ACME
+END:VALARM
+BEGIN:VALARM
+TRIGGER:-PT30M
+ACTION:DISPLAY
+DESCRIPTION:Sắp đến hạn (còn 30 phút): Gửi email nhắc lịch h
+ ọp khách hàng ACME
+END:VALARM
+END:VEVENT
+END:VCALENDAR
