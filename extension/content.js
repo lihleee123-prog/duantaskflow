@@ -12,26 +12,179 @@
   window.__TASKFLOW_EXT_LOADED__ = true;
 
   // ===========================================================================
-  // CẤU HÌNH SELECTOR DOM (chỉnh sửa tại đây khi trang nguồn đổi HTML/class)
+  // CẤU HÌNH SELECTOR DOM
+  // Mỗi site có thể có cấu trúc HTML khác nhau.
+  // SELECTORS.sites = danh sách rule theo hostname, fallback về 'default'.
   // ===========================================================================
-  const SELECTORS = {
-    // Phần tử bao quanh 1 dòng/thẻ công việc trong danh sách
-    taskItem: '[data-task-item], .task-item, .work-item',
-    // Thuộc tính hoặc selector chứa ID gốc (tùy chọn — nếu không có backend tự hash SHA-256)
-    externalIdAttr: 'data-task-id',
-    // Tiêu đề công việc
-    title: '.task-title, [data-task-title], h3, h4, .title',
-    // Thời hạn deadline (ưu tiên thuộc tính datetime trên <time> hoặc data-due-at)
-    dueAt: '[data-due-at], time[datetime], .task-due, .deadline',
-    // Mô tả chi tiết (tùy chọn)
-    description: '.task-desc, .task-description, [data-task-desc], .description',
-    // Độ ưu tiên (tùy chọn: low | medium | high hoặc thấp | trung bình | cao)
-    priority: '.task-priority, [data-task-priority], .priority',
-    // Link trực tiếp tới trang chi tiết task (tùy chọn)
-    sourceLink: 'a.task-link, a[href]',
-    // Nơi gắn nút "Lưu vào lịch trình" bên trong taskItem (null = cuối taskItem)
-    buttonMount: '.task-actions, [data-task-actions]',
+
+  const SITE_RULES = {
+    // QuangTriWork
+    'quangtriwork.quangtri.gov.vn': {
+      taskItem: 'tr[class*="schedule"], tr[class*="event"], tr[class*="task"], tr[class*="item"], .schedule-item, .event-item, .task-row',
+      title: 'td:nth-child(2), .event-title, .task-name, .title',
+      dueAt: 'td:nth-child(1), .time, .due-time, time',
+      description: 'td:nth-child(3), .location, .description',
+      priority: null,
+      buttonMount: 'td:last-child',
+    },
+    // Generic fallback cho mọi trang
+    default: {
+      taskItem: '[data-task-item], .task-item, .work-item, .schedule-item, .event-item, .mission-item, .nhiem-vu-item',
+      title: '.task-title, [data-task-title], h3, h4, .title, .name, .event-name',
+      dueAt: '[data-due-at], time[datetime], .task-due, .deadline, .due-date, .time',
+      description: '.task-desc, .task-description, .description, .location, .dia-diem',
+      priority: '.task-priority, [data-task-priority], .priority',
+      buttonMount: '.task-actions, [data-task-actions]',
+    },
   };
+
+  function getSiteRule() {
+    const host = window.location.hostname;
+    return SITE_RULES[host] || SITE_RULES.default;
+  }
+
+  // SELECTORS động theo site
+  const SELECTORS = {
+    externalIdAttr: 'data-task-id',
+    get taskItem() { return getSiteRule().taskItem; },
+    get title() { return getSiteRule().title; },
+    get dueAt() { return getSiteRule().dueAt; },
+    get description() { return getSiteRule().description; },
+    get priority() { return getSiteRule().priority; },
+    get buttonMount() { return getSiteRule().buttonMount; },
+  };
+
+  // ===========================================================================
+  // SMART DOM SCANNER — tự tìm row chứa thời gian + text khi SELECTORS không khớp
+  // ===========================================================================
+
+  const TIME_PATTERN = /\b([01]?\d|2[0-3])[:h]([0-5]\d)\b/;
+  const DATE_PATTERN = /\b(\d{1,2})[\/\-](\d{1,2})(?:[\/\-](\d{2,4}))?\b/;
+
+  /**
+   * Thử tìm text thời gian trong element hoặc các sibling gần đó.
+   * Trả về chuỗi ISO hoặc '' nếu không tìm được.
+   */
+  function smartExtractDueAt(itemEl, dateContext) {
+    // 1. Thử SELECTORS trước
+    const sel = getSiteRule().dueAt;
+    if (sel) {
+      const el = itemEl.querySelector(sel);
+      if (el) {
+        const raw =
+          el.getAttribute('data-due-at') ||
+          el.getAttribute('datetime') ||
+          el.textContent || '';
+        if (raw.trim()) return raw.trim();
+      }
+    }
+
+    // 2. Quét tất cả text trong item tìm pattern giờ
+    const allText = itemEl.innerText || itemEl.textContent || '';
+    const timeMatch = allText.match(TIME_PATTERN);
+    if (timeMatch) {
+      const hh = timeMatch[1].padStart(2, '0');
+      const mm = timeMatch[2];
+      // Tìm ngày từ context (header ngày của nhóm) hoặc hôm nay
+      const dateStr = dateContext || getTodayHcm();
+      return `${dateStr}T${hh}:${mm}:00+07:00`;
+    }
+
+    // 3. Tìm ngày trong text
+    const dateMatch = allText.match(DATE_PATTERN);
+    if (dateMatch) {
+      const day = dateMatch[1].padStart(2, '0');
+      const month = dateMatch[2].padStart(2, '0');
+      const year = dateMatch[3]
+        ? (dateMatch[3].length === 2 ? '20' + dateMatch[3] : dateMatch[3])
+        : new Date().getFullYear();
+      return `${year}-${month}-${day}T17:00:00+07:00`;
+    }
+
+    return '';
+  }
+
+  /**
+   * Tự động tìm "ngày context" từ header gần nhất phía trên item
+   * (ví dụ: "Chủ nhật, ngày 27/12/2026")
+   */
+  function findDateContext(itemEl) {
+    let el = itemEl.parentElement;
+    // Đi ngược DOM tối đa 6 cấp
+    for (let i = 0; i < 6 && el; i++) {
+      // Tìm heading/div anh em phía trên có chứa ngày
+      const siblings = el.querySelectorAll('h1,h2,h3,h4,h5,[class*="date"],[class*="ngay"],[class*="header"]');
+      for (const sib of siblings) {
+        const text = sib.textContent || '';
+        const m = text.match(DATE_PATTERN);
+        if (m) {
+          const day = m[1].padStart(2, '0');
+          const month = m[2].padStart(2, '0');
+          const year = m[3]
+            ? (m[3].length === 2 ? '20' + m[3] : m[3])
+            : new Date().getFullYear();
+          return `${year}-${month}-${day}`;
+        }
+      }
+      el = el.parentElement;
+    }
+    return getTodayHcm();
+  }
+
+  function getTodayHcm() {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Ho_Chi_Minh',
+      year: 'numeric', month: '2-digit', day: '2-digit',
+    }).formatToParts(new Date());
+    const map = {};
+    for (const p of parts) if (p.type !== 'literal') map[p.type] = p.value;
+    return `${map.year}-${map.month}-${map.day}`;
+  }
+
+  /**
+   * Smart title extraction — lấy text dài nhất trong item nếu selector không khớp
+   */
+  function smartExtractTitle(itemEl) {
+    const sel = getSiteRule().title;
+    if (sel) {
+      const el = itemEl.querySelector(sel);
+      if (el) {
+        const t = el.textContent.trim();
+        if (t.length > 2) return t;
+      }
+    }
+    // Lấy tất cả text node trực tiếp, chọn cái dài nhất (thường là tiêu đề)
+    const candidates = Array.from(itemEl.querySelectorAll('td, div, span, p'))
+      .map((el) => el.textContent.trim())
+      .filter((t) => t.length > 5 && !TIME_PATTERN.test(t) && !DATE_PATTERN.test(t))
+      .sort((a, b) => b.length - a.length);
+    return candidates[0] || itemEl.textContent.trim().slice(0, 200);
+  }
+
+  /**
+   * Smart scan toàn trang — tìm các row có chứa giờ hoặc từ khóa nhiệm vụ
+   * Dùng khi SELECTORS.taskItem không khớp gì cả.
+   */
+  function smartScanRows() {
+    // Thử SELECTORS trước
+    const bySelector = document.querySelectorAll(SELECTORS.taskItem);
+    if (bySelector.length > 0) return Array.from(bySelector);
+
+    // Fallback: tìm tr hoặc div/li có chứa pattern giờ
+    const candidates = [];
+    const rows = document.querySelectorAll('tr, li[class], div[class*="row"], div[class*="item"], div[class*="event"], div[class*="task"], div[class*="schedule"]');
+
+    for (const row of rows) {
+      // Bỏ qua nếu quá nhiều children (table header, container lớn)
+      if (row.children.length > 10) continue;
+      const text = row.textContent || '';
+      if (text.length < 5 || text.length > 500) continue;
+      if (TIME_PATTERN.test(text) || DATE_PATTERN.test(text)) {
+        candidates.push(row);
+      }
+    }
+    return candidates;
+  }
 
   // ===========================================================================
   // TOAST NOTIFICATION UI
@@ -108,18 +261,11 @@
   }
 
   function extractDueAtRaw(itemEl) {
-    const el = itemEl.querySelector(SELECTORS.dueAt);
-    if (!el) return '';
-    return (
-      el.getAttribute('data-due-at') ||
-      el.getAttribute('datetime') ||
-      el.textContent ||
-      ''
-    ).trim();
+    return smartExtractDueAt(itemEl, findDateContext(itemEl));
   }
 
   function resolveSourceUrl(itemEl) {
-    const linkEl = itemEl.querySelector(SELECTORS.sourceLink);
+    const linkEl = itemEl.querySelector('a[href]');
     if (linkEl?.href && /^https?:\/\//i.test(linkEl.href)) {
       return linkEl.href;
     }
@@ -127,16 +273,19 @@
   }
 
   function extractTaskFromItem(itemEl) {
-    const titleEl = itemEl.querySelector(SELECTORS.title);
-    const descEl = itemEl.querySelector(SELECTORS.description);
-    const priorityEl = itemEl.querySelector(SELECTORS.priority);
-
-    const title = (titleEl?.textContent || '').trim();
+    const title = smartExtractTitle(itemEl);
     const dueAtRaw = extractDueAtRaw(itemEl);
+
+    const descSel = getSiteRule().description;
+    const descEl = descSel ? itemEl.querySelector(descSel) : null;
     const description = (descEl?.textContent || '').trim();
+
+    const priSel = getSiteRule().priority;
+    const priorityEl = priSel ? itemEl.querySelector(priSel) : null;
     const priority = normalizePriority(
       priorityEl?.getAttribute('data-task-priority') || priorityEl?.textContent
     );
+
     const externalId = (itemEl.getAttribute(SELECTORS.externalIdAttr) || '').trim() || undefined;
     const sourceUrl = resolveSourceUrl(itemEl);
 
@@ -243,6 +392,11 @@
   function attachButtonToItem(itemEl) {
     if (!(itemEl instanceof HTMLElement)) return;
     if (itemEl.dataset.tfExtInjected === 'true') return;
+
+    // Kiểm tra có title hợp lệ không trước khi gắn nút
+    const title = smartExtractTitle(itemEl);
+    if (!title || title.length < 3) return;
+
     itemEl.dataset.tfExtInjected = 'true';
 
     const btn = document.createElement('button');
@@ -256,7 +410,8 @@
       syncTaskPayload(payload, btn);
     });
 
-    const mountTarget = itemEl.querySelector(SELECTORS.buttonMount);
+    const mountSel = getSiteRule().buttonMount;
+    const mountTarget = mountSel ? itemEl.querySelector(mountSel) : null;
     if (mountTarget) {
       mountTarget.appendChild(btn);
     } else {
@@ -265,7 +420,7 @@
   }
 
   function scanAndAttachButtons() {
-    const items = document.querySelectorAll(SELECTORS.taskItem);
+    const items = smartScanRows();
     items.forEach(attachButtonToItem);
   }
 
@@ -278,31 +433,25 @@
    * Bỏ qua item không có tiêu đề. Item không có deadline sẽ dùng 17:00 hôm nay.
    */
   function collectAllTaskPayloads() {
-    const items = document.querySelectorAll(SELECTORS.taskItem);
+    const items = smartScanRows();
     const payloads = [];
 
     items.forEach((itemEl) => {
-      const titleEl = itemEl.querySelector(SELECTORS.title);
-      const title = (titleEl?.textContent || '').trim();
-      if (!title) return; // bỏ qua item không có tiêu đề
+      const title = smartExtractTitle(itemEl);
+      if (!title || title.length < 3) return;
 
-      const descEl = itemEl.querySelector(SELECTORS.description);
-      const priorityEl = itemEl.querySelector(SELECTORS.priority);
-      const dueAtRaw = extractDueAtRaw(itemEl);
+      const dueAtRaw = smartExtractDueAt(itemEl, findDateContext(itemEl));
+      const dueAt = dueAtRaw || `${getTodayHcm()}T17:00:00+07:00`;
 
-      // Nếu không có deadline từ DOM, dùng 17:00 hôm nay (UTC+7)
-      const dueAt = dueAtRaw
-        ? dueAtRaw
-        : `${getDefaultHcmDatetimeLocal()}:00+07:00`;
+      const descSel = getSiteRule().description;
+      const descEl = descSel ? itemEl.querySelector(descSel) : null;
 
       payloads.push({
         external_id: (itemEl.getAttribute(SELECTORS.externalIdAttr) || '').trim() || undefined,
         title,
         description: (descEl?.textContent || '').trim(),
         due_at: dueAt,
-        priority: normalizePriority(
-          priorityEl?.getAttribute('data-task-priority') || priorityEl?.textContent
-        ),
+        priority: 'medium',
         status: 'pending',
         source_url: resolveSourceUrl(itemEl),
       });
