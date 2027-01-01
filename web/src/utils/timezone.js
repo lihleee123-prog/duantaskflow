@@ -1,3 +1,5 @@
+import { calendarEnd, isOverdue } from './taskKind.js';
+
 export const HCM_TIMEZONE = 'Asia/Ho_Chi_Minh';
 const HCM_OFFSET = '+07:00';
 
@@ -123,8 +125,7 @@ export function getWeekDaysFromKey(anchorDateKey) {
 }
 
 export function isTaskOverdue(task) {
-  if (!task || task.status === 'done') return false;
-  return new Date(task.due_at).getTime() < Date.now();
+  return Boolean(task) && isOverdue(task);
 }
 
 /**
@@ -133,7 +134,7 @@ export function isTaskOverdue(task) {
 export function buildGoogleCalendarLink(task) {
   if (task.google_calendar_url) return task.google_calendar_url;
   const start = new Date(task.due_at);
-  const end = new Date(start.getTime() + 30 * 60 * 1000);
+  const end = calendarEnd(task);
   const fmt = (dt) => dt.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
   const details = [task.description, task.source_url ? `Nguồn: ${task.source_url}` : '']
     .filter(Boolean)
