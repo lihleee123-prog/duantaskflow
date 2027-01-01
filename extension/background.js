@@ -98,8 +98,22 @@ async function handleTestConnection(overrideConfig) {
   }
 }
 
+/** Đường lưu hàng loạt của server không nhận tên người được giao, nên việc đã giao gửi riêng từng việc. */
 async function handleSyncAllTasks(items) {
-  const { backendUrl, apiToken } = await getConfig();
+  const given = Array.isArray(items) ? items.filter((x) => x.assignee) : [];
+  if (!given.length) return saveBatch(items);
+  const rest = items.filter((x) => !x.assignee);
+  const sum = rest.length ? await saveBatch(rest) : { ok: true, createdCount: 0, duplicateCount: 0, errorCount: 0 };
+  if (!sum.ok) return sum;
+  for (const item of given) {
+    const res = await handleSyncTask(item);
+    if (!res.ok && !sum.createdCount && !sum.duplicateCount && !isRejected(res)) return res; // mất mạng, sai token
+    sum[!res.ok ? 'errorCount' : res.duplicate ? 'duplicateCount' : 'createdCount']++;
+  }
+  return sum;
+}
+
+async function saveBatch(items) {  const { backendUrl, apiToken } = await getConfig();
 
   if (!backendUrl || !/^https?:\/\//i.test(backendUrl)) {
     return { ok: false, error: 'Chưa cấu hình Backend URL hợp lệ trong popup extension.' };
@@ -393,7 +407,7 @@ async function flushDone(state) {
         const title = task?.title || res.data?.task?.title || op.title;
         addLog(state, { title, due_at: op.due }, 'done', [`Trang nguồn ghi: ${op.why}`]);
         Object.assign(state.log[0], { id, key: op.key });
-        marked.push(title);
+        marked.push(op.who ? `${op.who} đã xong: ${TaskFlowWorkload.shortTitle({ title })}` : title);
       }
     }
     state.done.shift();
@@ -424,7 +438,7 @@ async function flushPending(state) {
     const status = rejected ? 'failed' : res.duplicate || res.status === 409 ? 'duplicate' : 'sent';
     state.pending.shift();
     state.ledger[key] = { ...state.ledger[key], s: status, t: Date.now(), ...(res.task?.id ? { id: res.task.id } : {}) };
-    addLog(state, payload, status, reasons, rejected ? res.error : '');
+    addLog(state, payload, status, payload.assignee ? [`giao ${payload.assignee}`] : reasons, rejected ? res.error : '');
     if (status === 'sent') sent.push({ payload, urgent });
     await chrome.storage.local.set(state); // ghi ngay từng mục, service worker có thể bị tắt giữa chừng
   }
@@ -438,10 +452,16 @@ async function flushPending(state) {
 const showTime = (iso) => `${iso.slice(11, 16)} ${iso.slice(8, 10)}/${iso.slice(5, 7)}`;
 
 async function announce(sent, review) {
-  for (const { payload } of sent.filter((x) => x.urgent).slice(0, 3)) {
+  for (const { payload } of sent.filter((x) => x.urgent && !TaskFlowWorkload.isDelegated(x.payload)).slice(0, 3)) {
     await notify('Văn bản / lịch KHẨN', `${showTime(payload.due_at)} · ${payload.title}`, true);
   }
-  const rest = sent.filter((x) => !x.urgent);
+  // Việc mình giao đi: báo riêng, ghi rõ giao cho ai
+  const given = sent.map((x) => x.payload).filter(TaskFlowWorkload.isDelegated);
+  if (given.length) {
+    const { title, message } = TaskFlowWorkload.givenNotice(given);
+    await notify(title, message);
+  }
+  const rest = sent.filter((x) => !x.urgent && !TaskFlowWorkload.isDelegated(x.payload));
   if (rest.length) {
     const lines = rest.slice(0, 3).map(({ payload }) => `${showTime(payload.due_at)} · ${payload.title.slice(0, 70)}`);
     await notify(`Đã thêm ${rest.length} mục vào lịch trình`, lines.join('\n'));
@@ -470,7 +490,7 @@ function trackProgress(state, items, cfg, tasks) {
     if (!finished || entry.keep || entry.s === 'done') continue;
     if (!sure || !cfg.autoDone) entry.maybe = { why: `Trang nguồn ghi: ${finished}`, t: Date.now() };
     else if (!state.done.some((x) => x.key === key)) {
-      state.done.push({ key, title: item.payload.title, due: item.payload.due_at || '', why: finished, t: Date.now() });
+      state.done.push({ key, title: item.payload.title, due: item.payload.due_at || '', who: item.payload.assignee || '', why: finished, t: Date.now() });
     }
   }
 }
@@ -478,10 +498,12 @@ function trackProgress(state, items, cfg, tasks) {
 /** Đã đọc trọn danh sách "chờ xử lý": mục từng ở đó mà nay không còn thì có thể đã xử lý xong. Chỉ gợi ý, không tự đánh dấu. */
 function trackMissing(state, { id, name, keys }) {
   const onPage = new Set(keys);
-  const titles = new Set(keys.map((k) => k.slice(0, k.lastIndexOf('|'))));
+  const titleOf = (k) => k.slice(0, k.lastIndexOf('|'));
+  // Cùng tên mà mới xuất hiện sau mục cũ thì là đổi hạn. Việc lặp hằng tuần có nhiều mục cùng tên, vào sổ cùng lúc.
+  const newerTwin = (key, entry) => keys.some((k) => titleOf(k) === titleOf(key) && (state.ledger[k]?.t ?? Infinity) > entry.t + 60000);
   for (const [key, entry] of Object.entries(state.ledger)) {
     if (entry.list !== id || entry.keep || entry.maybe || !['sent', 'duplicate'].includes(entry.s)) continue;
-    if (onPage.has(key) || titles.has(key.slice(0, key.lastIndexOf('|')))) continue; // còn đó, hoặc chỉ đổi hạn
+    if (onPage.has(key) || newerTwin(key, entry)) continue; // còn đó, hoặc chỉ đổi hạn
     entry.maybe = { why: `Không còn trong "${name}"`, t: Date.now() };
     delete entry.src;
   }

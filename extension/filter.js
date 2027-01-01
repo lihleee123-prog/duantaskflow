@@ -109,8 +109,8 @@
     return RX_BY_ME.test(s) ? 'delegated' : '';
   }
 
-  const RX_ASSIGNER = /^(người giao( việc| nhiệm vụ)?|lãnh đạo giao( việc)?|giao bởi|người phân công)\s*:\s*(.+)$/iu;
-  const RX_ASSIGNEE = /^(người (thực hiện|xử lý|nhận( việc)?|được giao|phụ trách)|(cán bộ|chuyên viên) (thực hiện|xử lý|phụ trách|được giao)|xử lý chính|phối hợp( xử lý)?|giao cho)\s*:\s*(.+)$/iu;
+  const RX_ASSIGNER = /^(người giao( việc| nhiệm vụ)?|lãnh đạo giao( việc| nhiệm vụ)?|giao bởi|người phân công)\s*:\s*(.+)$/iu;
+  const RX_ASSIGNEE = /^(người (thực hiện|xử lý|nhận( việc)?|được giao|phụ trách)|(cán bộ|chuyên viên) (thực hiện|xử lý|phụ trách|được giao)|(đơn vị|phòng|cá nhân)[^:]{0,30} (thực hiện|xử lý)|xử lý chính|phối hợp( xử lý)?|giao cho)\s*:\s*(.+)$/iu;
 
   /** Ai giao, ai làm. Cột ghi rõ người giao thì tin cột đó hơn tên mục. */
   function roleOf(segments, section, myName) {
@@ -124,10 +124,26 @@
     return role === 'delegated' && from.length && fold(myName) ? '' : role; // danh sách chung, người khác giao
   }
 
+  /**
+   * Việc mình giao người khác: { delegated, assignee }. Người phối hợp chỉ lấy khi không có người làm chính.
+   * app giới hạn tên người được giao 120 ký tự.
+   */
+  function delegationOf(description, section, cfg) {
+    const segments = String(description || '').normalize('NFC').split(' · ').map((x) => x.trim());
+    if (roleOf(segments, section, cfg.myName) !== 'delegated') return { delegated: false, assignee: '' };
+    const to = segments.filter((x) => RX_ASSIGNEE.test(x));
+    const main = to.find((x) => !/^phối hợp/iu.test(x)) || to[0];
+    const name = (main ? RX_ASSIGNEE.exec(main).slice(-1)[0] : '').replace(/[\s,;.…]*(xem thêm)?[\s,;.…]*$/iu, '');
+    return { delegated: true, assignee: name.length > 120 ? `${name.slice(0, 117).trim()}...` : name };
+  }
+
   const RX_STATUS = /^(?:(?:trạng thái|tình trạng|tiến độ|kết quả)[^:]{0,20}:\s*)?(.+)$/iu;
-  const RX_DONE = /^(đã )?(hoàn thành|kết thúc|xong|đóng|hủy|huỷ|thu hồi)( (trước|đúng|quá|trễ|sau) hạn| muộn)?(\s*\(?100\s*%\)?)?$|^100\s*%$|^(completed|done|closed)$/iu;
+  const RX_DONE = /^(đã )?(hoàn thành|kết thúc|xong|đóng|hủy|huỷ|thu hồi)(\s*[-–—(,:]?\s*((trước|đúng|quá|trễ|sau|chậm) hạn|muộn|chậm)\)?)?(\s*\(?100\s*%\)?)?$|^100\s*%$|^(completed|done|closed)$/iu;
   const RX_HANDLED = /^đã xử lý( xong)?$/iu; // ở mục đã giao, chữ này chỉ có nghĩa là mình đã chuyển đi
   const RX_OPEN = /(đang|chưa|chờ|quá hạn|trễ hạn)(?!\p{L})/iu;
+
+  const RX_UNDONE = /chưa (hoàn thành|xong|thực hiện|xử lý)(?!\p{L})|(quá|trễ) hạn(?!\p{L})/iu;
+  const RX_SIDE_ROLE = /^vai trò( xử lý)?\s*:\s*(ph|phối hợp|xđb|(xem|nhận)? ?để biết)(?!\p{L})/iu;
 
   const RX_CANCELLED = /hủy|huỷ|thu hồi/iu;
   const RX_STATUS_LABEL = /^(trạng thái|tình trạng|tiến độ|kết quả)[^:]{0,20}:/iu;
@@ -144,7 +160,7 @@
     const states = [String(item.status || '').normalize('NFC'), ...segments.filter((x) => RX_STATUS_LABEL.test(x))].filter((x) => x.trim()).map(statusText);
     const done = states.find((x) => RX_DONE.test(x));
     const handled = role !== 'delegated' && states.find((x) => RX_HANDLED.test(x));
-    const open = states.find((x) => x.length < 40 && (RX_OPEN.test(x) || /^\d{1,2}\s*%$/.test(x))) || '';
+    const open = states.find((x) => x.length < 40 && !RX_DONE.test(x) && (RX_OPEN.test(x) || /^\d{1,2}\s*%$/.test(x))) || '';
     if (done || handled) {
       // "Đã hủy", "Đã xử lý" ở danh sách chung, hoặc hai cột nói ngược nhau → để người dùng quyết
       return { finished: done || handled, sure: !open && (done ? !RX_CANCELLED.test(done) : role === 'todo'), open: '' };
@@ -165,7 +181,19 @@
     return late ? `${hcm(now + 864e5).slice(0, 10)}T08:00:00+07:00` : `${hcm(now).slice(0, 10)}T17:00:00+07:00`;
   }
 
-  const keyOf = (p) => `${fold(p.title)}|${p.due_at || ''}`;
+  // Một việc giao cho hai người là hai việc cần theo dõi riêng, nên khóa có cả tên người được giao
+  const keyOf = (p) => `${fold(p.title)}${p.assignee ? ` @${fold(p.assignee)}` : ''}|${p.due_at || ''}`;
+
+  /** Mã gửi lên app cho việc đã giao: app vốn chỉ phân biệt theo tên việc + hạn. */
+  function delegatedId(p) {
+    let a = 0xdeadbeef;
+    let b = 0x41c6ce57;
+    for (const ch of keyOf(p)) {
+      a = Math.imul(a ^ ch.codePointAt(0), 2654435761);
+      b = Math.imul(b ^ ch.codePointAt(0), 1597334677);
+    }
+    return `tf-giao-${(a >>> 0).toString(36)}-${(b >>> 0).toString(36)}-${String(p.due_at || '').slice(0, 10)}`;
+  }
   const RANK = { low: 0, medium: 1, high: 2, urgent: 3 };
 
   /**
@@ -193,15 +221,20 @@
     const urgent = urgentHits.length > 0;
     const leaderCounts = leaders.length > 0 && (!cfg.leadersOnlyMine || mine.length > 0);
     if (!urgent && !directive.length && !mine.length && !leaderCounts) return null;
+    // Văn bản chỉ phối hợp / để biết, không ghi hạn, không dính từ khóa nào: hàng nghìn cái như vậy, bỏ
+    if (role === 'todo' && !payload.due_at && mine.length === 1 && !urgent && !directive.length && !leaders.length && segments.some((x) => RX_SIDE_ROLE.test(x))) return null;
 
     const today = hcm(now).slice(0, 10);
     let due = payload.due_at;
     let note = '';
     let action = 'send';
     if (due) {
-      // Việc đã qua thì thôi, trừ việc mình giao mà trang ghi rõ là chưa xong
-      const late = role === 'delegated' && dayDiff(today, due.slice(0, 10)) <= 30 && states.some((x) => x.length < 40 && RX_OPEN.test(x));
-      if (due.slice(0, 10) < today && !late) return null;
+      // Việc đã qua thì thôi, trừ việc mà trang ghi rõ là chưa xong. Việc của mình quá hạn hơn 30 ngày thì hỏi lại, việc đã giao thì giữ hạn cũ để đôn đốc
+      const days = dayDiff(today, due.slice(0, 10));
+      const told = [status, ...segments.filter((x) => RX_STATUS_LABEL.test(x))].filter(Boolean).map(statusText).filter((x) => x.length < 40);
+      const late = (role === 'delegated' && days <= 30 && states.some((x) => x.length < 40 && RX_OPEN.test(x))) || (role && days <= 90 && told.some((x) => RX_UNDONE.test(x)));
+      if (days > 0 && !late) return null;
+      if (days > 30 && role !== 'delegated') action = 'review';
     } else {
       const age = issued ? dayDiff(today, issued) : null;
       const fresh = age !== null && (role || (doc && mine.length)); // văn bản mới liên quan nhưng không ghi hạn
@@ -249,5 +282,5 @@
 
   const mergeConfig = (saved) => ({ ...DEFAULTS, ...(saved || {}) });
 
-  globalThis.TaskFlowFilter = { DEFAULTS, fold, judge, isConfidential, isDocument, roleOfSection, progressOf, listName, safeUrl, originOf, mergeConfig, keyOf };
+  globalThis.TaskFlowFilter = { DEFAULTS, fold, judge, isConfidential, isDocument, roleOfSection, delegationOf, delegatedId, progressOf, listName, safeUrl, originOf, mergeConfig, keyOf };
 })();

@@ -81,17 +81,20 @@
   // ─── Ghép mục trên trang nguồn với việc trên app ───────────────────────────
 
   /** Khóa so khớp: cùng tên, cùng phút. Giờ trên trang ghi +07:00 còn app trả về UTC nên phải đổi ra số. */
+  const withWho = (name) => `@${fold(name)}`;
   const matchKey = (title, due) => `${fold(text(title).replace(/^\[đã giao\]\s*/i, ''))}|${Math.floor(new Date(due).getTime() / MINUTE)}`;
 
   /** Trả về hàm tìm việc trên app theo khóa trong sổ: ưu tiên mã việc, không có thì so tên + giờ. */
   function finder(tasks) {
     const byId = new Map(tasks.map((t) => [t.id, t]));
     const byKey = new Map(tasks.map((t) => [matchKey(t.title, t.due_at), t]));
+    for (const t of tasks) if (isDelegated(t)) byKey.set(matchKey(t.title, t.due_at) + withWho(assigneeOf(t)), t);
     return (key, entry) => {
       if (entry?.id) return byId.get(entry.id) || null;
       const cut = key.lastIndexOf('|');
       const due = key.slice(cut + 1);
-      return due ? byKey.get(matchKey(key.slice(0, cut), due)) || null : null;
+      const [title, who] = key.slice(0, cut).split(' @'); // việc đã giao có thêm tên người được giao
+      return due ? byKey.get(matchKey(title, due) + (who ? withWho(who) : '')) || null : null;
     };
   }
 
@@ -152,8 +155,32 @@
   /** Người được giao: ô riêng trên app, không có thì lấy từ mô tả quét được. */
   function assigneeOf(task) {
     if (text(task.assignee)) return text(task.assignee);
-    const m = / · (?:người (?:thực hiện|xử lý|nhận(?: việc)?|được giao|phụ trách)|(?:cán bộ|chuyên viên) (?:thực hiện|xử lý|phụ trách|được giao)|xử lý chính|giao cho)\s*:\s*([^·]+)/iu.exec(` · ${text(task.description)}`);
+    const m = / · (?:người (?:thực hiện|xử lý|nhận(?: việc)?|được giao|phụ trách)|(?:cán bộ|chuyên viên) (?:thực hiện|xử lý|phụ trách|được giao)|(?:đơn vị|phòng|cá nhân)[^·:]{0,30} (?:thực hiện|xử lý)|xử lý chính|giao cho)\s*:\s*([^·]+)/iu.exec(` · ${text(task.description)}`);
     return m ? m[1].trim() : '';
+  }
+
+  /** Tên việc gọn cho thông báo: bỏ "[Đã giao]", "(Số 12/UBND ngày ...)" và "V/v" ở đầu. */
+  function shortTitle(task, max = 70) {
+    const full = bareTitle(task);
+    const bare = full.replace(/^\(số [^)]*\)\s*/iu, '').replace(/^(v\/v|về việc)\s*:?\s*/iu, '');
+    const s = bare.length >= 10 ? bare.charAt(0).toUpperCase() + bare.slice(1) : full;
+    return s.length > max ? `${s.slice(0, max - 1).trim()}…` : s;
+  }
+
+  /** Thông báo "đã giao việc gì cho ai" cho các việc vừa ghi nhận: { title, message }. */
+  function givenNotice(tasks, now = Date.now()) {
+    const due = (t) => `hạn ${dateText(dueOf(t))}${dueOf(t) < now ? ', đã quá hạn' : ''}`;
+    const people = [...new Set(tasks.map(assigneeOf).filter(Boolean))];
+    if (people.length === 1 && tasks.every(assigneeOf)) {
+      return {
+        title: `Bạn đã giao ${tasks.length === 1 ? 'việc' : `${tasks.length} việc`} cho ${people[0]}`,
+        message: [...tasks.slice(0, 3).map((t) => `${shortTitle(t, 80)} · ${due(t)}`), tasks.length > 3 ? `…và ${tasks.length - 3} việc khác` : ''].filter(Boolean).join('\n'),
+      };
+    }
+    return {
+      title: `Bạn đã giao ${tasks.length} việc${people.length ? ` cho ${people.length} người` : ''}`,
+      message: [...tasks.slice(0, 3).map((t) => `${assigneeOf(t) || 'Chưa rõ người nhận'}: ${shortTitle(t, 45)} · ${due(t)}`), tasks.length > 3 ? `…và ${tasks.length - 3} việc khác` : ''].filter(Boolean).join('\n'),
+    };
   }
 
   /** Câu nhắc để dán vào Zalo / tin nhắn cho người được giao. */
@@ -162,5 +189,5 @@
     return `Chào ${assigneeOf(task) || 'anh/chị'}, việc "${bareTitle(task)}" ${late ? 'đã quá hạn từ' : 'có hạn'} ${dateText(dueOf(task), true)}. Nhờ anh/chị cho biết tiến độ và dự kiến khi nào xong. Cảm ơn.`;
   }
 
-  globalThis.TaskFlowWorkload = { isDone, isEvent, isDelegated, bareTitle, assigneeOf, dateText, summarize, finder, compare, weeklyReport, followUpText };
+  globalThis.TaskFlowWorkload = { isDone, isEvent, isDelegated, bareTitle, assigneeOf, dateText, summarize, finder, compare, weeklyReport, followUpText, shortTitle, givenNotice };
 })();

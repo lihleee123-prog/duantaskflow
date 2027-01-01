@@ -23,20 +23,21 @@
   const RX_END = /kết thúc|đến ngày|(?<!\p{L})end(?!\p{L})/iu;
   const RX_TITLE_COL = [
     /trích yếu/i,
+    /^\s*tên (nhiệm vụ|công việc|việc)(?!\p{L})/iu, // có cả "Tên nhiệm vụ" và "Nội dung nhiệm vụ" thì lấy tên, vì nội dung hay để trống
     /nội dung/i,
     /công việc|nhiệm vụ|sự kiện|hoạt động|cuộc họp|tiêu đề|(?<!\p{L})(title|task|subject|event)(?!\p{L})/iu,
     /^(?!.*(họ|người|đơn vị)).*(?<!\p{L})tên(?!\p{L})/iu,
   ];
   const RX_TIME_COL = /thời gian|ngày|giờ|thứ|buổi|hạn|deadline|due|date|time/i;
   const RX_SKIP_COL = /^\s*(stt|tt|#|no\.?|thao tác|chức năng|hành động|actions?)\s*$/i;
-  const RX_NOT_TITLE_COL = /^\s*(ngày|hạn|thời hạn|người|cán bộ|đơn vị|mã|loại|số|nhóm|trạng thái|tình trạng|tiến độ)(?!\p{L})/iu;
+  const RX_NOT_TITLE_COL = /^\s*(ngày|hạn|thời hạn|người|cán bộ|lãnh đạo|đơn vị|phòng|mã|loại|số|nhóm|trạng thái|tình trạng|tiến độ|kết quả)(?!\p{L})|(?<!\p{L})(đánh giá|nhận xét|tham mưu)(?!\p{L})/iu;
   const RX_STATUS_COL = /trạng thái|tình trạng|tiến độ/i;
   const RX_SECRET_COL = /(?<!\p{L})mật(?!\p{L}|\s*khẩu)/iu;
   const RX_DOC_COL = /trích yếu|số\s*(,|và|\/)?\s*(ký|kí|kh)?\s*hiệu|số (văn bản|vb|đến|đi)(?!\p{L})/iu;
   const RX_PRIORITY_COL = /ưu tiên|mức độ|độ khẩn|priority/i;
   const RX_HEADER_KW = /^(stt|tt|#)$|thời gian|ngày|giờ|thứ|buổi|nội dung|công việc|nhiệm vụ|sự kiện|hoạt động|địa điểm|thành phần|chủ trì|chuẩn bị|ghi chú|hạn|trạng thái|sáng|chiều|tối|tên|người|đơn vị|lãnh đạo|giám đốc|ưu tiên|tiêu đề|title|time|date|location/i;
   const RX_PRIORITY_VALUE = /^(hỏa tốc|hoả tốc|thượng khẩn|khẩn|gấp|cao|quan trọng|trung bình|bình thường|thường|thấp|urgent|high|medium|normal|low)$/i;
-  const RX_NOISE = /^(xem( thêm| chi tiết)?|chi tiết|tất cả|thêm|xóa|xoá|sửa|lưu|hủy|huỷ|ok|cancel|close|more|load|next|prev|home|back|details?|edit|delete|nghỉ|trống|không|\d+\s*(sự kiện|lịch|mục|cuộc họp|công việc|nhiệm vụ|events?)|[\d\s\p{P}\p{S}]*)$/iu;
+  const RX_NOISE = /^(xem( thêm| chi tiết)?|chưa đánh giá|chi tiết|tất cả|thêm|xóa|xoá|sửa|lưu|hủy|huỷ|ok|cancel|close|more|load|next|prev|home|back|details?|edit|delete|nghỉ|trống|không|\d+\s*(sự kiện|lịch|mục|cuộc họp|công việc|nhiệm vụ|events?)|[\d\s\p{P}\p{S}]*)$/iu;
 
   // ─── Chuẩn hóa ─────────────────────────────────────────────────────────────
   const pad = (n) => String(n).padStart(2, '0');
@@ -757,6 +758,8 @@
     for (const rx of RX_TITLE_COL) {
       if (titleCol < 0) titleCol = labels.findIndex((l) => rx.test(l) && roleRank(l) !== -1 && !RX_NOT_TITLE_COL.test(l));
     }
+    // Ô tiêu đề của một dòng để trống thì lấy cột tiêu đề khác cùng dòng
+    const spareCols = labels.map((l, c) => c).filter((c) => c !== titleCol && roleRank(labels[c]) !== -1 && !RX_NOT_TITLE_COL.test(labels[c]) && RX_TITLE_COL.some((rx) => rx.test(labels[c])));
     const docRow = labels.some((l) => RX_DOC_COL.test(l));
     const hasTimeCol = cols.some((c, i) => i !== titleCol && RX_TIME_COL.test(c.label) && roleRank(c.label) >= 0);
     const isEventCell = (x) => x.lines.some((l) => { const d = readLead(l.text); return startsEvent(d) && !d.pure; });
@@ -841,7 +844,7 @@
       }
 
       // Bảng thường: mỗi hàng một mục (hoặc nhiều mục nếu ô nội dung có nhiều dòng giờ)
-      let titleCell = cells.find((x) => x.c === titleCol);
+      let titleCell = cells.find((x) => x.c === titleCol) || (titleCol >= 0 ? cells.find((x) => spareCols.includes(x.c) && !x.lead.pure && letters(x.text) >= 4) : undefined);
       if (titleCol < 0) {
         const texty = cells.filter((x) => !x.lead.pure && letters(x.text) >= 4 && !RX_PRIORITY_VALUE.test(x.text) && !RX_NOISE.test(x.text));
         titleCell = texty.find((x) => x.cell.querySelector(TITLE_SEL)) || texty.sort((a, b) => b.text.length - a.text.length)[0];

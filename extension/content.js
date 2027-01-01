@@ -14,8 +14,19 @@
 
   let filterConfig = Filter.mergeConfig(null);
   // Văn bản có dấu mật bị loại ngay từ đây: không có nút, không nằm trong "Lưu tất cả", không tự gửi
-  const scanPage = () => scan({ isDocument: (title) => Filter.isDocument(title, filterConfig) })
-    .filter((info) => !info.secret && !Filter.isConfidential([info.title, ...info.lines]));
+  /** Quét trang, kèm mục chứa từng dòng và người được giao nếu là việc mình giao đi. */
+  function scanPage() {
+    const found = scan({ isDocument: (title) => Filter.isDocument(title, filterConfig) })
+      .filter((info) => !info.secret && !Filter.isConfidential([info.title, ...info.lines]));
+    if (!found.length) return found;
+    const sectionOf = activeCalendar() ? () => '' : sectionFinder(found);
+    for (const info of found) {
+      info.section = sectionOf(info.el);
+      Object.assign(info, Filter.delegationOf(info.description, info.section, filterConfig));
+    }
+    return found;
+  }
+  const keyOfInfo = (info) => Filter.keyOf({ title: info.title, due_at: info.dueAt, assignee: info.assignee });
 
   function getDefaultDatetimeLocal() {
     return `${getTodayHcm()}T17:00`;
@@ -72,16 +83,33 @@
   // SEND TO BACKEND
   // ═══════════════════════════════════════════════════════════════════════════
 
+  /** Mã chống giả mạo của trang: nằm cả trên địa chỉ lẫn trong ô ẩn cùng tên. Không gửi nó ra ngoài. */
+  function withoutFormToken(raw) {
+    const u = new URL(raw, window.location.href);
+    for (const [k, v] of [...u.searchParams]) {
+      if (v.length >= 20 && document.querySelector(`input[type="hidden"][name="${CSS.escape(k)}"]`)?.value === v) u.searchParams.delete(k);
+    }
+    return u.href;
+  }
+
   function resolveSourceUrl(el) {
     const a = el.matches('a[href]') ? el : el.querySelector('a[href]');
     const url = a?.href && /^https?:\/\//i.test(a.href) ? a.href : window.location.href;
-    return Filter.safeUrl(url) || null;
+    return Filter.safeUrl(withoutFormToken(url)) || null;
   }
 
+  /** Bấm lưu tay thì ghi luôn "[Đã giao]" vào tên, còn tự lọc thì bộ lọc sẽ ghi. */
+  const toManualPayload = (info) => {
+    const payload = toPayload(info);
+    return info.delegated ? { ...payload, title: `[Đã giao] ${payload.title}`.slice(0, 300) } : payload;
+  };
+
   function toPayload(info) {
+    const who = info.assignee ? { assignee: info.assignee } : {};
     return {
-      external_id: info.externalId,
+      external_id: info.externalId || (info.assignee ? Filter.delegatedId({ title: info.title, due_at: info.dueAt, ...who }) : undefined),
       title: info.title,
+      ...who,
       description: info.description,
       due_at: info.dueAt,
       priority: info.priority,
@@ -126,7 +154,7 @@
     const scanned = scanPage();
     // Không xác định được ngày → không gửi, để người dùng tự chọn thay vì lưu sai
     const dated = scanned.filter((info) => info.dueAt);
-    return { items: dated.map(toPayload), undated: scanned.length - dated.length };
+    return { items: dated.map(toManualPayload), undated: scanned.length - dated.length };
   }
   globalThis.TaskFlowCollectFrame = collectFrame;
 
@@ -141,7 +169,7 @@
 
     const unique = new Map();
     for (const item of frames.flatMap((f) => f.items)) {
-      const key = `${item.title}|${item.due_at}`;
+      const key = `${item.title}|${item.due_at}|${item.assignee || ''}`;
       if (!unique.has(key)) unique.set(key, item);
     }
     return { payloads: [...unique.values()], undated: frames.reduce((n, f) => n + f.undated, 0) };
@@ -202,7 +230,7 @@
 
   const buttons = new Map(); // button → { key, info }
   const autoStatus = new Map(); // khóa của mục → sent | duplicate | pending | review | failed
-  const statusOf = (info) => autoStatus.get(Filter.keyOf({ title: info.title, due_at: info.dueAt }));
+  const statusOf = (info) => autoStatus.get(keyOfInfo(info));
 
   function renderButton(btn, info) {
     const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}:\d{2})/.exec(info.dueAt);
@@ -233,13 +261,13 @@
       e.preventDefault();
       e.stopPropagation();
       const state = buttons.get(btn);
-      if (state) syncTaskPayload(toPayload(state.info), btn);
+      if (state) syncTaskPayload(toManualPayload(state.info), btn);
     });
     return btn;
   }
 
   function paintButton(btn, info) {
-    const key = JSON.stringify([info.title, info.dueAt, info.description, info.priority, statusOf(info)]);
+    const key = JSON.stringify([info.title, info.dueAt, info.description, info.priority, info.assignee, statusOf(info)]);
     if (buttons.get(btn)?.key !== key) renderButton(btn, info);
     buttons.set(btn, { key, info });
   }
@@ -316,7 +344,9 @@
     const heads = [...document.querySelectorAll(HEADING_SEL)].filter((el) => short(el) && textOf(el) && !inItem(el));
     const current = [...document.querySelectorAll(CURRENT_SEL)].filter((el) => short(el) && !inItem(el)).map(textOf).concat(document.title);
     const byRole = new Map(current.map((t) => [Filter.roleOfSection(t), t]).filter(([role]) => role));
-    const fallback = byRole.size === 1 ? [...byRole.values()][0] : '';
+    let fallback = byRole.size === 1 ? [...byRole.values()][0] : '';
+    // Tên trang không có số đếm mà menu có "(11)" thì lấy chữ ở menu, để biết đã đọc hết danh sách chưa
+    fallback = current.find((t) => /\d/.test(t) && Filter.listName(t) === Filter.listName(fallback)) || fallback;
     return (el) => {
       const above = heads.filter((h) => h.contains(el) || el.contains(h) || h.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING).pop();
       const text = above ? textOf(above) : '';
@@ -333,26 +363,29 @@
 
   /** Các danh sách "chờ xử lý" đang thấy: mã danh sách → { name, keys }. */
   function addSeen(lists, found) {
-    const sectionOf = sectionFinder(found);
     for (const info of found) {
-      const name = sectionOf(info.el);
+      const name = info.section;
       const id = todoListOf(name);
       if (!id) continue;
       const count = /[([]\s*(\d+)\s*[)\]]|\s(\d+)$/.exec(name);
-      lists[id] = lists[id] || { name: name.replace(/\s*[([]?\d+[)\]]?\s*$/, ''), total: count ? Number(count[1] || count[2]) : 0, keys: [] };
-      const key = Filter.keyOf({ title: info.title, due_at: info.dueAt });
+      lists[id] = lists[id] || { name: name.replace(/\s*[([]?\d+[)\]]?\s*$/, ''), total: count ? Number(count[1] || count[2]) : 0, keys: [], open: [] };
+      const key = keyOfInfo(info);
       if (!lists[id].keys.includes(key)) lists[id].keys.push(key);
+      if (!Filter.progressOf({ payload: { description: info.description }, section: name, status: info.status }, filterConfig).finished && !lists[id].open.includes(key)) lists[id].open.push(key);
     }
     return lists;
   }
 
   let lastSeen = '';
-  async function reportLists(lists) {
+  /** all: đã đọc tới trang cuối. Chưa tới cuối mà đã thấy đủ số việc còn mở menu ghi "(11)" thì cũng coi là thấy hết. */
+  async function reportLists(lists, all = true) {
     const signature = JSON.stringify(lists);
     if (signature === lastSeen) return;
     lastSeen = signature;
-    for (const [id, { name, total, keys }] of Object.entries(lists)) {
+    for (const [id, { name, total, keys, open }] of Object.entries(lists)) {
+      if (!all && !(total && open.length >= total)) continue;
       if (keys.length < total) continue; // trang ghi "(12)" mà chỉ thấy 10 → chưa đọc hết, không kết luận gì
+      if (!open.length) continue; // đang lọc riêng việc đã hoàn thành, việc còn mở không nằm ở đây
       await chrome.runtime.sendMessage({ type: 'LIST_SEEN', list: { id, name, keys } });
     }
   }
@@ -363,11 +396,10 @@
   async function runAutoFilter(found) {
     if (!filterConfig.auto || isChatPage()) return;
     const calendar = activeCalendar();
-    const sectionOf = sectionFinder(found);
     const items = found
       .filter((info) => !info.el.closest(PRIVATE_SEL))
       .map((info) => {
-        const section = calendar ? '' : sectionOf(info.el);
+        const section = calendar ? '' : info.section;
         return { payload: toPayload(info), issued: info.issued, calendar, section, list: todoListOf(section), status: info.status, doc: info.doc };
       });
     const signature = JSON.stringify(items);
@@ -407,7 +439,7 @@
   function savePaging(state) {
     try { sessionStorage.setItem(PAGING_KEY, JSON.stringify(state)); return true; } catch { return false; }
   }
-  const titlesOf = (found) => found.map((i) => `${i.title}|${i.dueAt}`).join('\n');
+  const titlesOf = (found) => found.map((i) => `${i.title}|${i.dueAt}${i.assignee ? `|${i.assignee}` : ''}`).join('\n');
   const hashOf = (text) => { let h = 5381; for (const ch of text) h = (h * 33 + ch.codePointAt(0)) % 4294967291; return h.toString(36); };
   const findPager = (found) => globalThis.TaskFlowPager.find(found.map((i) => i.el));
 
@@ -493,7 +525,7 @@
       state.run = null;
       savePaging(state);
       paging = false;
-      if (run.all) await reportLists(run.lists).catch(() => {});
+      await reportLists(run.lists, run.all).catch(() => {});
       if (stopped) toast?.update('duplicate', 'Đã dừng đọc', `Mới đọc ${run.read} trang.`, 3000);
       else toast?.update('success', `Đã đọc ${run.read} trang`, '', 2500);
     }
@@ -613,6 +645,7 @@
       submitBtn.disabled = true;
       await syncTaskPayload({
         external_id: prefill.external_id || undefined,
+        ...(prefill.assignee ? { assignee: prefill.assignee } : {}),
         title: titleInput.value.trim(),
         due_at: dueRaw ? `${dueRaw}:00+07:00` : '',
         priority: prioritySelect.value,
