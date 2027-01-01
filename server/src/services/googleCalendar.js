@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { env } from '../config/env.js';
 import { getSupabaseAdmin } from '../config/supabase.js';
+import { calendarEnd } from '../utils/taskKind.js';
 import { HCM_TIMEZONE } from '../utils/timezone.js';
 
 const GOOGLE_AUTH_ENDPOINT = 'https://accounts.google.com/o/oauth2/v2/auth';
@@ -167,7 +168,7 @@ async function getValidAccessToken(user) {
 
 function buildEventPayload(task) {
   const start = new Date(task.due_at);
-  const end = new Date(start.getTime() + 30 * 60 * 1000);
+  const end = calendarEnd(task);
   const priorityLabels = {
     urgent: 'Hỏa tốc',
     high: 'Cao',
@@ -326,7 +327,7 @@ export async function deleteGoogleEvent(user, googleEventId) {
  */
 export function buildGoogleCalendarWebLink(task) {
   const start = new Date(task.due_at);
-  const end = new Date(start.getTime() + 30 * 60 * 1000);
+  const end = calendarEnd(task);
   const fmt = (d) => d.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
   const details = [task.description, task.source_url ? `Nguồn: ${task.source_url}` : '']
     .filter(Boolean)
