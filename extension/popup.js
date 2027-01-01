@@ -125,7 +125,7 @@ loadSavedConfig();
 // ─── Bộ lọc tự động ──────────────────────────────────────────────────────────
 
 const $ = (id) => document.getElementById(id);
-const KEYWORD_FIELDS = { kwUrgent: 'urgent', kwDirective: 'directive', kwLeaders: 'leaders', kwMine: 'mine', kwExclude: 'exclude' };
+const KEYWORD_FIELDS = { kwUrgent: 'urgent', kwDirective: 'directive', kwLeaders: 'leaders', kwMe: 'me', kwMine: 'mine', kwExclude: 'exclude' };
 const STATUS_TEXT = { sent: 'Đã gửi', duplicate: 'Đã có sẵn', failed: 'Server từ chối', done: 'Đã đánh dấu xong', reopened: 'Đã mở lại' };
 
 function showFilterStatus(type, message) {

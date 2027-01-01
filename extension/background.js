@@ -461,7 +461,8 @@ async function announce(sent, review) {
     const { title, message } = TaskFlowWorkload.givenNotice(given);
     await notify(title, message);
   }
-  const rest = sent.filter((x) => !x.urgent && !TaskFlowWorkload.isDelegated(x.payload));
+  const isTop = (x) => (x.payload.priority === 'high' ? 1 : 0); // việc dành cho lãnh đạo Sở lên đầu
+  const rest = sent.filter((x) => !x.urgent && !TaskFlowWorkload.isDelegated(x.payload)).sort((a, b) => isTop(b) - isTop(a));
   if (rest.length) {
     const lines = rest.slice(0, 3).map(({ payload }) => `${showTime(payload.due_at)} · ${payload.title.slice(0, 70)}`);
     await notify(`Đã thêm ${rest.length} mục vào lịch trình`, lines.join('\n'));
@@ -756,6 +757,12 @@ chrome.runtime.onInstalled.addListener(async () => {
   const { filter, leadersRule } = await chrome.storage.sync.get({ filter: null, leadersRule: 0 });
   if (!leadersRule) {
     await chrome.storage.sync.set({ leadersRule: 1, ...(filter ? { filter: { ...filter, leadersOnlyMine: true } } : {}) });
+  }
+  // 1.6.5: thêm từ khóa lĩnh vực của Sở vào cấu hình đã lưu, một lần
+  const { filter: saved, unitRule } = await chrome.storage.sync.get({ filter: null, unitRule: 0 });
+  if (!unitRule) {
+    const more = (field) => [...new Set([...(saved?.[field] || []), ...TaskFlowFilter.DEFAULTS[field]])];
+    await chrome.storage.sync.set({ unitRule: 1, ...(saved ? { filter: { ...saved, mine: more('mine'), directive: more('directive') } } : {}) });
   }
   await syncSites(); // cập nhật extension làm mất đăng ký cũ
   await scheduleProbe();

@@ -10,12 +10,17 @@
   const DEFAULTS = {
     auto: true,
     myName: '',
+    // Chức danh, nhóm người có mình trong đó: giám đốc Sở cũng là thành viên UBND tỉnh
+    me: ['Giám đốc Sở VHTTDL', 'Lãnh đạo Sở VHTTDL', 'Ban Giám đốc Sở VHTTDL', 'thành viên UBND tỉnh'],
     mine: [
       'Sở Văn hóa, Thể thao và Du lịch', 'Sở VHTTDL', 'VHTTDL', 'VHTT&DL',
       'văn hóa', 'thể thao', 'du lịch', 'lễ hội', 'di tích',
+      'di sản', 'bảo tàng', 'thư viện', 'nghệ thuật', 'điện ảnh', 'thể dục', 'cơ sở lưu trú', 'quảng cáo',
+      'báo chí', 'xuất bản', 'phát thanh truyền hình', 'thông tin cơ sở', 'thông tin đối ngoại',
+      'công tác gia đình', 'bạo lực gia đình',
     ],
     urgent: ['hỏa tốc', 'thượng khẩn', 'khẩn', 'công điện'],
-    directive: ['thông báo kết luận', 'kết luận của', 'ý kiến chỉ đạo'],
+    directive: ['thông báo kết luận', 'kết luận của', 'ý kiến chỉ đạo', 'thông báo ý kiến'],
     leaders: [
       'Bí thư Tỉnh ủy', 'Phó Bí thư Tỉnh ủy', 'Thường trực Tỉnh ủy',
       'Chủ tịch UBND', 'Phó Chủ tịch UBND',
@@ -57,15 +62,23 @@
     ['TBKL', 'thông báo kết luận'],
     ['TB-KL', 'thông báo kết luận'],
     ['KL/TU', 'kết luận của tỉnh ủy'],
+    ['PGĐ', 'phó giám đốc'],
+    ['GĐ', 'giám đốc'],
+    ...['VHTTDL', 'VHTT DL', 'VH TT DL', 'VHTT và DL', 'VH TT và DL'].map((x) => [x, 'văn hóa thể thao và du lịch']),
+    ['BVHTTDL', 'bộ văn hóa thể thao và du lịch'],
+    ['SVHTTDL', 'sở văn hóa thể thao và du lịch'],
+    ['văn hóa thể thao du lịch', 'văn hóa thể thao và du lịch'],
+    ['văn hóa thông tin thể thao và du lịch', 'văn hóa thể thao và du lịch'],
+    ['phó giám đốc', 'phógiámđốc'], // để "phó giám đốc Sở" không bị coi là "giám đốc Sở"
   ].map(([a, b]) => [wrap(a), wrap(b)]);
+  const expand = (text) => ALIASES.reduce((h, [a, b]) => h.split(a).join(b), wrap(text));
 
   // "Thông báo số 12/TB-UBND ngày 30/12/2026 về kết luận của..." cũng là thông báo kết luận
   const RX_NOTICE = new RegExp(` ${fold('thông báo')} (?:\\S+ ){0,16}?${fold('kết luận')} `, 'u');
   const NOT_URGENT = [wrap('khẩn trương')];
 
   function haystack(title, description) {
-    let h = wrap(`${title} ${description || ''}`);
-    for (const [a, b] of ALIASES) h = h.split(a).join(b);
+    let h = expand(`${title} ${description || ''}`);
     for (const x of NOT_URGENT) h = h.split(x).join(' ');
     if (RX_NOTICE.test(h)) h += wrap('thông báo kết luận').slice(1);
     // Trang lịch lãnh đạo UBND chỉ ghi chức vụ trống: "Phó Chủ tịch"
@@ -75,7 +88,7 @@
     return h;
   }
 
-  const hits = (h, list) => (list || []).filter((k) => fold(k) && h.includes(wrap(k)));
+  const hits = (h, list) => (list || []).filter((k) => fold(k) && h.includes(expand(k)));
   /** Bỏ từ khóa nằm gọn trong từ khóa khác đã khớp, để lý do ngắn gọn. */
   const tidy = (list) => {
     const u = [...new Set(list)];
@@ -136,6 +149,57 @@
     const name = (main ? RX_ASSIGNEE.exec(main).slice(-1)[0] : '').replace(/[\s,;.…]*(xem thêm)?[\s,;.…]*$/iu, '');
     return { delegated: true, assignee: name.length > 120 ? `${name.slice(0, 117).trim()}...` : name };
   }
+
+  // ─── Liên quan tới Sở ở mức nào ────────────────────────────────────────────
+  /** Viết mẫu bằng chữ thường có dấu, "~" là một từ bất kỳ. Chữ được đưa về cùng dạng với expand(). */
+  const rx = (p) => new RegExp(p.normalize('NFC').replace(/[\p{L}\d]+/gu, (w) => fold(w)).replace(/~/g, '\\S+ '), 'u');
+  const OTHERS = 'y tế|tài chính|tư pháp|nội vụ|công thương|xây dựng|nông nghiệp|giáo dục|khoa học|ngoại vụ|dân tộc|kế hoạch|giao thông|lao động|tài nguyên|thông tin và truyền thông';
+  const UNIT = 'sở văn hóa(?: thể thao và du lịch)?';
+  const RX_UNIT = rx(` (?:${UNIT}|các sở (?:~){1,40}?văn hóa thể thao và du lịch) `);
+  // "các sở, ngành liên quan" không chắc có Sở mình, "Giám đốc các sở: Y tế, Tài chính" thì chỉ là các sở đó
+  const ALL = `(?:các|toàn thể các|tất cả các) (?:sở|cơ quan chuyên môn) (?!(?:~){0,6}liên quan )(?!(?:${OTHERS}) )`;
+  const RX_CHIEFS = rx(` (?:giám đốc|thủ trưởng|lãnh đạo|người đứng đầu) ${ALL}`);
+  const RX_ALL = rx(` ${ALL}`);
+  const RX_UBND_SESSION = rx(' phiên họp (?:(?:thường kỳ|chuyên đề|bất thường|tháng ~|lần thứ ~|thứ ~|lần ~) ?){0,3}(?:của )?ubnd tỉnh ');
+  const RX_OWN_CHIEF = rx(` (?:ban giám đốc|lãnh đạo|giám đốc) sở (?!(?:${OTHERS}|văn hóa) )`);
+  const RX_OTHER_UNIT = rx(` (?:sở|ngành) (?:${OTHERS}) `);
+  const RX_VENUE_TALK = rx(' (?:tại|ở) (?:~){0,4}?(?:nhà|trung tâm|cung|hội trường) (?:văn hóa|thể thao) ');
+  const RX_ASK = rx(' (?:góp ý|ý kiến|đề nghị|mời|tham mưu|yêu cầu|rà soát|đăng ký|thẩm định|cử|phối hợp|triển khai|chuẩn bị|tham dự|tham gia|kế hoạch|giấy mời) ');
+  const RX_VENUE = /^(địa điểm\s*:|hội trường|phòng họp|phòng \d|nhà |trung tâm|khách sạn|trụ sở|sân |quảng trường|thực địa|tầng |số \d)/iu;
+  const RX_ISSUER = /^(đơn vị|cơ quan|nơi) (soạn thảo|ban hành|gửi|phát hành)\s*:/iu;
+  const RX_HANDLER = /^(xlc|người [^:]{2,20}|lãnh đạo giao[^:]{0,12}|vai trò|số ký hiệu|hình thức|tự lọc)\s*:/iu;
+  const RX_MAIN_HANDLER = /^(xlc|xử lý chính)\s*:\s*\S/iu;
+
+  /**
+   * Mục này liên quan tới Sở ở mức nào:
+   *   me    - dành cho lãnh đạo Sở: tên mình, chức danh mình, "giám đốc các sở", "thành viên UBND tỉnh"
+   *   unit  - giao, mời hoặc nhắc đích danh Sở
+   *   all   - gửi chung các sở, ngành
+   *   field - thuộc lĩnh vực Sở quản lý
+   * { level, why, other }, other = tên mục nói về sở khác và không dính gì tới Sở mình.
+   */
+  function relationOf({ title, description, calendar }, cfg) {
+    const segs = String(description || '').normalize('NFC').split(' · ').map((x) => x.trim()).filter((x) => x && !/^tự lọc:/i.test(x));
+    const named = [title, ...segs.filter((x) => !RX_ISSUER.test(x))].map(expand);
+    const topics = [title, ...segs.filter((x) => !RX_VENUE.test(x) && !RX_HANDLER.test(x) && !RX_ASSIGNEE.test(x))].map((x) => expand(x).replace(RX_VENUE_TALK, ' '));
+    const inNamed = (list) => (list || []).filter((k) => named.some((h) => hits(h, [k]).length));
+
+    const me = inNamed([cfg.myName, ...(cfg.me || [])]);
+    if (named.some((h) => RX_CHIEFS.test(h))) me.push('lãnh đạo các sở');
+    if (named.some((h) => RX_UBND_SESSION.test(h))) me.push('phiên họp UBND tỉnh');
+    if (named.some((h) => RX_OWN_CHIEF.test(h))) me.push('lãnh đạo Sở');
+    // Lịch của chính đơn vị mình ghi trống "Giám đốc" thì đó là giám đốc Sở
+    if (/đơn vị|cơ quan/i.test(calendar || '') && named.some((h) => h === wrap('giám đốc') || h.startsWith(wrap('giám đốc')))) me.push('Giám đốc');
+    if (me.length) return { level: 'me', why: tidy(me) };
+
+    const isOrg = (k) => /^ (sở|bộ) /u.test(expand(k).normalize('NFC')) || /^[\p{Lu}&]{5,}$/u.test(k);
+    if (named.some((h) => RX_UNIT.test(h)) || inNamed((cfg.mine || []).filter((k) => /^\s*sở\s/iu.test(k.normalize('NFC')))).length) return { level: 'unit', why: [] };
+    if (named.some((h) => RX_ALL.test(h))) return { level: 'all', why: [] };
+    const field = (cfg.mine || []).filter((k) => !isOrg(k) && topics.some((h) => hits(h, [k]).length));
+    if (field.length) return { level: 'field', why: tidy(field) };
+    return { level: '', why: [], other: RX_OTHER_UNIT.test(expand(title)) };
+  }
+  const LEVEL_TEXT = { me: 'dành cho lãnh đạo Sở', unit: 'giao hoặc mời Sở', all: 'chung các sở, ngành', field: 'lĩnh vực của Sở' };
 
   const RX_STATUS = /^(?:(?:trạng thái|tình trạng|tiến độ|kết quả)[^:]{0,20}:\s*)?(.+)$/iu;
   const RX_DONE = /^(đã )?(hoàn thành|kết thúc|xong|đóng|hủy|huỷ|thu hồi)(\s*[-–—(,:]?\s*((trước|đúng|quá|trễ|sau|chậm) hạn|muộn|chậm)\)?)?(\s*\(?100\s*%\)?)?$|^100\s*%$|^(completed|done|closed)$/iu;
@@ -213,16 +277,21 @@
     if (!urgentHits.length && payload.priority === 'urgent') urgentHits.push('khẩn');
     const directive = hits(h, cfg.directive);
     const leaders = hits(h, cfg.leaders);
-    const name = !role && cfg.myName && h.includes(wrap(cfg.myName)) ? [cfg.myName] : [];
-    const mine = [...name, ...hits(h, cfg.mine)];
+    const rel = relationOf({ title: payload.title, description: payload.description, calendar }, role ? { ...cfg, myName: '' } : cfg);
+    const side = role === 'todo' && segments.some((x) => RX_SIDE_ROLE.test(x)); // mình chỉ phối hợp hoặc nhận để biết
+    const mine = rel.level ? [LEVEL_TEXT[rel.level], ...rel.why] : [];
     if (/của tôi|cá nhân/i.test(calendar || '')) mine.unshift('Lịch của tôi');
-    if (role) mine.unshift(role === 'delegated' ? 'việc đã giao' : 'chờ bạn xử lý');
+    if (role === 'delegated') mine.unshift('việc đã giao');
+    else if (role && !side) mine.unshift('chờ bạn xử lý');
+    else if (role) mine.push(segments.some((x) => RX_MAIN_HANDLER.test(x)) ? 'phối hợp (đã có người xử lý chính)' : 'phối hợp');
 
     const urgent = urgentHits.length > 0;
     const leaderCounts = leaders.length > 0 && (!cfg.leadersOnlyMine || mine.length > 0);
     if (!urgent && !directive.length && !mine.length && !leaderCounts) return null;
-    // Văn bản chỉ phối hợp / để biết, không ghi hạn, không dính từ khóa nào: hàng nghìn cái như vậy, bỏ
-    if (role === 'todo' && !payload.due_at && mine.length === 1 && !urgent && !directive.length && !leaders.length && segments.some((x) => RX_SIDE_ROLE.test(x))) return null;
+    // Kết luận, chỉ đạo ghi rõ là của sở khác, không nhắc gì tới Sở mình
+    if (!urgent && (!role || side) && !mine.some((x) => x === 'Lịch của tôi') && cfg.leadersOnlyMine && !rel.level && rel.other && (directive.length || !role)) return null;
+    // Văn bản chỉ phối hợp / để biết mà không ghi hạn: hàng nghìn cái như vậy, chỉ giữ cái nhắc đích danh hoặc đúng lĩnh vực và có yêu cầu
+    if (side && !payload.due_at && !urgent && !directive.length && !['me', 'unit'].includes(rel.level) && !(rel.level && RX_ASK.test(expand(payload.title)))) return null;
 
     const today = hcm(now).slice(0, 10);
     let due = payload.due_at;
@@ -247,10 +316,12 @@
     }
 
     let priority = payload.priority || 'medium';
-    const want = urgent ? 'urgent' : directive.length || name.length ? 'high' : 'low';
+    const want = urgent ? 'urgent' : rel.level === 'me' || (directive.length && (rel.level || !side)) ? 'high' : 'low';
     if (RANK[want] > RANK[priority]) priority = want;
+    // Người khác xử lý chính, nội dung không dính tới Sở: để dưới cùng
+    if (side && !rel.level && !urgent && !directive.length && priority === 'medium') priority = 'low';
 
-    const reasons = tidy([...urgentHits, ...directive, ...mine, ...leaders]).slice(0, 5);
+    const reasons = tidy([...urgentHits, ...mine.slice(0, 3), ...directive, ...mine.slice(3), ...leaders]).slice(0, 5);
     const tail = [note, `Tự lọc: ${reasons.join(', ')}`].filter(Boolean).join(' · ');
     const description = [String(payload.description || '').slice(0, 990 - tail.length), tail].filter(Boolean).join(' · ');
     // Nhìn tên là biết việc mình làm hay việc mình giao người khác
@@ -282,5 +353,5 @@
 
   const mergeConfig = (saved) => ({ ...DEFAULTS, ...(saved || {}) });
 
-  globalThis.TaskFlowFilter = { DEFAULTS, fold, judge, isConfidential, isDocument, roleOfSection, delegationOf, delegatedId, progressOf, listName, safeUrl, originOf, mergeConfig, keyOf };
+  globalThis.TaskFlowFilter = { DEFAULTS, fold, judge, relationOf, isConfidential, isDocument, roleOfSection, delegationOf, delegatedId, progressOf, listName, safeUrl, originOf, mergeConfig, keyOf };
 })();

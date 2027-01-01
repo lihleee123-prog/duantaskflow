@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "TaskFlow Collector",
-  "version": "1.6.4",
+  "version": "1.6.5",
   "description": "Tự lọc lịch và văn bản liên quan trên QuangTriWork và các trang bạn chọn, rồi chuyển về lịch trình TaskFlow.",
   "permissions": ["activeTab", "storage", "scripting", "alarms", "notifications"],
   "host_permissions": [
