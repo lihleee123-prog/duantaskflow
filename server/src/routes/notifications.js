@@ -8,7 +8,9 @@ import { Router } from 'express';
 import { env } from '../config/env.js';
 import { getSupabaseAdmin } from '../config/supabase.js';
 import { requireAuth, requireJwt } from '../middleware/auth.js';
+import { loadReminderTasks } from '../jobs/pushReminder.js';
 import { AppError } from '../middleware/errorHandler.js';
+import { buildSlotReminder, SLOTS } from '../services/reminders.js';
 import { sendPushNotification } from '../services/webpush.js';
 
 const router = Router();
@@ -94,7 +96,8 @@ router.delete('/subscribe', requireJwt, async (req, res, next) => {
 
 /**
  * POST /api/notifications/test
- * Gửi thử 1 push tới tất cả subscription hiện tại của user
+ * Gửi thử 1 push tới tất cả subscription hiện tại của user.
+ * Body: { slot?: 'morning' | 'noon' | 'evening' } — có slot thì gửi đúng nội dung thật của khung đó.
  */
 router.post('/test', requireJwt, async (req, res, next) => {
   try {
@@ -113,7 +116,19 @@ router.post('/test', requireJwt, async (req, res, next) => {
       throw new AppError('Chưa có thiết bị nào đăng ký nhận thông báo.', 404);
     }
 
-    const payload = {
+    const slot = SLOTS.includes(req.body?.slot) ? req.body.slot : null;
+    const reminder = slot
+      ? buildSlotReminder(slot, await loadReminderTasks(supabase, req.user.id))
+      : null;
+    if (slot && !reminder) {
+      return res.json({
+        ok: true,
+        sentCount: 0,
+        message: 'Khung giờ này hiện không có gì cần nhắc nên sẽ không gửi thông báo.',
+      });
+    }
+
+    const payload = reminder || {
       title: 'TaskFlow — Thông báo thử nghiệm ✅',
       body: 'Push notification đang hoạt động tốt!',
       icon: '/icons/icon192.png',

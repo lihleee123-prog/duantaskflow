@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import multer from 'multer';
 import { getSupabaseAdmin } from '../config/supabase.js';
+import { pushUrgentTask } from '../jobs/pushReminder.js';
 import { requireAuth } from '../middleware/auth.js';
 import { AppError } from '../middleware/errorHandler.js';
 import {
@@ -30,6 +31,44 @@ const upload = multer({
 
 router.use(requireAuth);
 
+/** Cột mới chỉ gửi xuống DB khi có giá trị, để vẫn lưu được nếu chưa chạy migration. */
+function optionalColumns({ kind, assignee }) {
+  return { ...(kind ? { kind } : {}), ...(assignee ? { assignee } : {}) };
+}
+
+/**
+ * Extension báo mục này vừa đổi giờ: dời mục cũ sang giờ mới.
+ * Trả về null nếu không tìm thấy mục cũ (khi đó lưu như mục mới).
+ */
+async function moveRescheduledTask(supabase, user, parsed, externalId) {
+  const previousId = resolveExternalId({ ...parsed, due_at: parsed.previous_due_at });
+  const { data: old } = await supabase
+    .from('tasks')
+    .select('*')
+    .eq('user_id', user.id)
+    .eq('external_id', previousId)
+    // Người dùng đã tự sửa giờ thì giữ nguyên ý của họ
+    .eq('due_at', parsed.previous_due_at)
+    .maybeSingle();
+  if (!old || old.status === 'done') return null;
+
+  const { data: moved, error } = await supabase
+    .from('tasks')
+    .update({
+      external_id: externalId,
+      due_at: parsed.due_at,
+      description: parsed.description || old.description,
+    })
+    .eq('id', old.id)
+    .eq('user_id', user.id)
+    .select('*')
+    .single();
+  if (error) return null;
+
+  if (moved.google_event_id) await upsertGoogleEvent(user, moved);
+  return moved;
+}
+
 function serializeTask(task) {
   return {
     ...task,
@@ -49,6 +88,18 @@ router.post('/sync', async (req, res, next) => {
     const parsed = syncTaskSchema.parse(req.body);
     const externalId = resolveExternalId(parsed);
     const supabase = getSupabaseAdmin();
+
+    if (parsed.previous_due_at && parsed.previous_due_at !== parsed.due_at) {
+      const moved = await moveRescheduledTask(supabase, req.user, parsed, externalId);
+      if (moved) {
+        return res.status(200).json({
+          duplicate: false,
+          rescheduled: true,
+          message: 'Đã cập nhật giờ mới cho công việc.',
+          task: serializeTask(moved),
+        });
+      }
+    }
 
     // Kiểm tra trùng lặp trước để tránh thao tác Google Calendar dư thừa
     const { data: existing, error: existingErr } = await supabase
@@ -81,6 +132,7 @@ router.post('/sync', async (req, res, next) => {
         due_at: parsed.due_at,
         priority: parsed.priority,
         status: parsed.status,
+        ...optionalColumns(parsed),
       })
       .select('*')
       .single();
@@ -109,6 +161,11 @@ router.post('/sync', async (req, res, next) => {
         );
       }
       throw new AppError('Không thể lưu công việc mới.', 500);
+    }
+
+    // Extension tự gửi về (không phải người dùng gõ tay) và là mục hỏa tốc → báo ngay
+    if (req.authMethod === 'api_token' && inserted.priority === 'urgent') {
+      pushUrgentTask(req.user, inserted);
     }
 
     let finalTask = inserted;
@@ -417,6 +474,9 @@ router.patch('/:id', async (req, res, next) => {
 
     if (updateErr) {
       console.error('[Tasks] Update failed:', updateErr.code, updateErr.message);
+      if (updateErr.code === 'PGRST204' || updateErr.code === '42703') {
+        throw new AppError('Database chưa có cột mới. Hãy chạy file migration_reminders.sql.', 400);
+      }
       if (updateErr.code === '23514') {
         throw new AppError(
           'Database chưa cập nhật ràng buộc giá trị hợp lệ (hãy chạy ALTER TABLE tasks_priority_check để thêm "urgent").',

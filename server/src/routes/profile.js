@@ -4,6 +4,7 @@ import { getSupabaseAdmin } from '../config/supabase.js';
 import { requireAuth, requireJwt } from '../middleware/auth.js';
 import { AppError } from '../middleware/errorHandler.js';
 import { sendDailyDigestEmail } from '../services/mailer.js';
+import { mergePushPrefs } from '../services/reminders.js';
 import { generateApiToken } from '../utils/hash.js';
 import { getHcmDayBounds, HCM_TIMEZONE } from '../utils/timezone.js';
 import { updateProfileSchema } from '../validators/taskSchemas.js';
@@ -20,6 +21,9 @@ function serializeProfile(user) {
     api_token: user.api_token,
     digest_email: user.digest_email || user.email,
     digest_enabled: Boolean(user.digest_enabled),
+    push_prefs: mergePushPrefs(user.push_prefs),
+    // false = database chưa chạy migration_reminders.sql
+    push_prefs_ready: user.push_prefs !== undefined,
     google_connected: Boolean(user.google_calendar_tokens?.access_token),
     timezone: HCM_TIMEZONE,
     integrations: {
