@@ -12,17 +12,55 @@
       <div class="logo-box">TF</div>
       <div>
         <h1>TaskFlow Collector</h1>
-        <p class="subtitle">Lưu công việc thủ công (không crawl ngầm)</p>
+        <p class="subtitle">Tự lọc lịch, văn bản liên quan tới bạn</p>
       </div>
     </header>
 
+    <section id="work" class="form" hidden>
+      <div class="work-head">
+        <h2>Công việc của bạn</h2>
+        <button type="button" id="refreshBtn" class="link-btn">Cập nhật</button>
+      </div>
+      <div id="tiles" class="tiles" role="group" aria-label="Lọc theo nhóm việc"></div>
+      <div id="progressBox" hidden>
+        <div class="bar"><span id="progressBar"></span></div>
+        <p id="progressText" class="footnote"></p>
+      </div>
+      <ul id="taskList" class="list task-list"></ul>
+      <p id="taskEmpty" class="footnote" hidden></p>
+
+      <div id="maybeBox" hidden>
+        <h2 class="list-title">Có thể đã xong, bạn xác nhận giúp</h2>
+        <ul id="maybeList" class="list"></ul>
+      </div>
+      <div id="behindBox" hidden>
+        <h2 class="list-title">Xong trên app, trang nguồn vẫn ghi chưa xong</h2>
+        <ul id="behindList" class="list"></ul>
+      </div>
+
+      <div class="actions">
+        <a id="openAppBtn" class="btn btn-primary" href="https://duantaskflow.vercel.app" target="_blank" rel="noreferrer">Mở TaskFlow</a>
+        <button type="button" id="reportBtn" class="btn btn-secondary">Báo cáo tuần</button>
+      </div>
+      <div id="reportBox" class="field" hidden>
+        <label for="reportText">Báo cáo tuần (sửa được trước khi chép)</label>
+        <textarea id="reportText" rows="9"></textarea>
+        <button type="button" id="copyReportBtn" class="btn btn-secondary full-width">Chép báo cáo</button>
+      </div>
+      <div id="workStatus" class="status hidden" role="status" aria-live="polite"></div>
+      <p id="workInfo" class="footnote"></p>
+      <div class="divider"></div>
+    </section>
+
+    <details id="configBox" open>
+    <summary>Kết nối TaskFlow</summary>
     <form id="configForm" class="form">
       <div class="field">
         <label for="backendUrl">Backend URL</label>
         <input
           type="url"
           id="backendUrl"
-          placeholder="http://localhost:4000"
+          placeholder="https://taskflow-kaiv.onrender.com"
           autocomplete="off"
           required
         />
@@ -50,8 +88,90 @@
         <button type="button" id="testBtn" class="btn btn-secondary">Kiểm tra kết nối</button>
       </div>
     </form>
+    </details>
 
     <div id="statusBox" class="status hidden" role="status" aria-live="polite"></div>
+
+    <div class="divider"></div>
+
+    <section id="filterSection" class="form">
+      <label class="switch">
+        <input type="checkbox" id="autoOn" />
+        <span><strong>Tự động lọc và gửi</strong><br />Chạy khi bạn mở QuangTriWork và các trang đã bật bên dưới</span>
+      </label>
+
+      <div id="siteBox" class="site-box">
+        <div class="site-name">Trang đang mở: <strong id="siteHost">...</strong></div>
+        <button type="button" id="siteBtn" class="btn btn-primary full-width" disabled>Tự động lọc trang này</button>
+        <button type="button" id="pageBtn" class="btn btn-secondary full-width" hidden>Tự mở cả mục này khi kiểm tra định kỳ</button>
+        <p id="siteHint" class="footnote"></p>
+      </div>
+      <div id="sitesBox" hidden>
+        <h2 class="list-title">Trang đã bật</h2>
+        <ul id="sitesList" class="list"></ul>
+      </div>
+
+      <div class="field">
+        <label for="myName">Họ tên của bạn</label>
+        <input type="text" id="myName" placeholder="Để nhận ra việc của bạn, việc bạn giao" autocomplete="off" />
+      </div>
+
+      <label class="switch">
+        <input type="checkbox" id="leadersOnlyMine" />
+        <span>Lịch lãnh đạo: chỉ lấy mục liên quan tới đơn vị / lĩnh vực của tôi</span>
+      </label>
+
+      <label class="switch">
+        <input type="checkbox" id="autoDone" />
+        <span>Trang nguồn ghi "đã hoàn thành" thì tự đánh dấu xong trên app</span>
+      </label>
+
+      <div class="field">
+        <label for="maxPages">Danh sách nhiều trang</label>
+        <select id="maxPages">
+          <option value="1">Chỉ đọc trang đang mở</option>
+          <option value="3">Tự đọc 3 trang đầu</option>
+          <option value="5">Tự đọc 5 trang đầu</option>
+          <option value="10">Tự đọc 10 trang đầu</option>
+        </select>
+      </div>
+
+      <div class="field">
+        <label for="everyMinutes">Tự mở trang kiểm tra (6h-21h)</label>
+        <select id="everyMinutes">
+          <option value="0">Tắt, chỉ lọc khi tôi mở trang</option>
+          <option value="30">Mỗi 30 phút</option>
+          <option value="60">Mỗi 1 giờ</option>
+          <option value="120">Mỗi 2 giờ</option>
+        </select>
+      </div>
+
+      <details>
+        <summary>Từ khóa (mỗi dòng một từ)</summary>
+        <div class="field"><label for="kwUrgent">Khẩn: luôn lấy, báo ngay</label><textarea id="kwUrgent" rows="4"></textarea></div>
+        <div class="field"><label for="kwDirective">Văn bản chỉ đạo</label><textarea id="kwDirective" rows="3"></textarea></div>
+        <div class="field"><label for="kwLeaders">Lãnh đạo</label><textarea id="kwLeaders" rows="5"></textarea></div>
+        <div class="field"><label for="kwMine">Đơn vị / lĩnh vực của tôi</label><textarea id="kwMine" rows="6"></textarea></div>
+        <div class="field"><label for="kwExclude">Bỏ qua nếu có từ này</label><textarea id="kwExclude" rows="2"></textarea></div>
+        <button type="button" id="resetKwBtn" class="btn btn-secondary full-width">Khôi phục từ khóa gốc</button>
+      </details>
+
+      <div class="actions">
+        <button type="button" id="saveFilterBtn" class="btn btn-primary">Lưu bộ lọc</button>
+        <button type="button" id="probeBtn" class="btn btn-secondary">Kiểm tra ngay</button>
+      </div>
+      <div id="filterStatus" class="status hidden" role="status" aria-live="polite"></div>
+      <p id="autoInfo" class="footnote"></p>
+
+      <div id="reviewBox" hidden>
+        <h2 class="list-title">Cần bạn chọn hạn</h2>
+        <ul id="reviewList" class="list"></ul>
+      </div>
+      <div id="logBox" hidden>
+        <h2 class="list-title">Đã lọc gần đây</h2>
+        <ul id="logList" class="list"></ul>
+      </div>
+    </section>
 
     <div class="divider"></div>
 
@@ -59,10 +179,12 @@
       Bật nút "Lưu vào lịch trình" trên tab này
     </button>
     <p class="footnote">
-      Mẹo: Mở trang danh sách công việc rồi nhấn nút trên nếu domain chưa nằm trong <code>manifest.json</code>.
+      Dùng cho trang chưa bật tự động: hiện nút để bạn lưu bằng tay, không tự gửi gì.
     </p>
   </div>
 
+  <script src="filter.js"></script>
+  <script src="workload.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>

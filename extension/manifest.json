@@ -1,15 +1,16 @@
 {
   "manifest_version": 3,
   "name": "TaskFlow Collector",
-  "version": "1.0.0",
-  "description": "Chủ động lưu công việc từ trang nguồn vào lịch trình TaskFlow chỉ với 1 cú nhấp (không crawl ngầm).",
-  "permissions": ["activeTab", "storage", "scripting"],
+  "version": "1.6.0",
+  "description": "Tự lọc lịch và văn bản liên quan trên QuangTriWork và các trang bạn chọn, rồi chuyển về lịch trình TaskFlow.",
+  "permissions": ["activeTab", "storage", "scripting", "alarms", "notifications"],
   "host_permissions": [
-    "https://your-source-domain.example.com/*",
+    "https://quangtriwork.quangtri.gov.vn/*",
     "https://*/*",
     "http://localhost:4000/*",
     "http://127.0.0.1:4000/*"
   ],
+  "optional_host_permissions": ["http://*/*"],
   "background": {
     "service_worker": "background.js"
   },
@@ -29,10 +30,11 @@
   },
   "content_scripts": [
     {
-      "matches": ["https://your-source-domain.example.com/*"],
+      "matches": ["https://quangtriwork.quangtri.gov.vn/*"],
       "css": ["content.css"],
-      "js": ["content.js"],
-      "run_at": "document_idle"
+      "js": ["filter.js", "scanner.js", "pager.js", "content.js"],
+      "run_at": "document_idle",
+      "all_frames": true
     }
   ]
 }

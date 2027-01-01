@@ -1,283 +1,24 @@
 /**
  * TaskFlow Collector - Content Script (Manifest V3)
  *
- * Engine: ZERO hard-coded selectors.
- * Tự phân tích cấu trúc DOM, nhận dạng pattern thời gian + văn bản,
- * tìm các "row" lặp lại có ý nghĩa, rồi extract thông tin từ đó.
+ * Giao diện (nút, modal, toast) và gửi dữ liệu. Phần quét lịch nằm ở scanner.js,
+ * phần lọc tự động ở filter.js, cả hai phải được nạp trước file này.
  */
 
 (() => {
   if (window.__TASKFLOW_EXT_LOADED__) return;
   window.__TASKFLOW_EXT_LOADED__ = true;
 
-  // ═══════════════════════════════════════════════════════════════════════════
-  // PATTERNS
-  // ═══════════════════════════════════════════════════════════════════════════
+  const { scan, today: getTodayHcm, isShown } = globalThis.TaskFlowScanner;
+  const Filter = globalThis.TaskFlowFilter;
 
-  // Giờ: 07:30 | 7h30 | 14:00
-  const RX_TIME = /\b([01]?\d|2[0-3])[h:]([0-5]\d)\b/gi;
-  // Ngày: 27/12/2026 | 27-12-26 | 2026-12-27
-  const RX_DATE = /\b(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})\b|\b(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})\b|\b(\d{1,2})[\/\-](\d{1,2})\b/g;
-  // Từ khóa nhiệm vụ / lịch (tiếng Việt + tiếng Anh)
-  const RX_TASK_KW = /(nhiệm vụ|công việc|lịch|sự kiện|deadline|task|event|meeting|họp|cuộc họp|hội nghị|hội thảo|tham dự|chủ trì|làm việc)/i;
-  // Noise: navigation, button, label ngắn
-  const RX_NOISE = /^(xem|tất cả|thêm|xóa|sửa|lưu|hủy|ok|cancel|close|more|load|next|prev|home|back|\d{1,2}|\s*)$/i;
-
-  // ═══════════════════════════════════════════════════════════════════════════
-  // TIMEZONE HELPERS
-  // ═══════════════════════════════════════════════════════════════════════════
-
-  function getTodayHcm() {
-    const p = new Intl.DateTimeFormat('en-CA', {
-      timeZone: 'Asia/Ho_Chi_Minh',
-      year: 'numeric', month: '2-digit', day: '2-digit',
-    }).formatToParts(new Date());
-    const m = {};
-    for (const x of p) if (x.type !== 'literal') m[x.type] = x.value;
-    return `${m.year}-${m.month}-${m.day}`;
-  }
+  let filterConfig = Filter.mergeConfig(null);
+  // Văn bản có dấu mật bị loại ngay từ đây: không có nút, không nằm trong "Lưu tất cả", không tự gửi
+  const scanPage = () => scan({ isDocument: (title) => Filter.isDocument(title, filterConfig) })
+    .filter((info) => !info.secret && !Filter.isConfidential([info.title, ...info.lines]));
 
   function getDefaultDatetimeLocal() {
     return `${getTodayHcm()}T17:00`;
-  }
-
-  /**
-   * Parse text thô → ISO string UTC+7
-   * Nhận: "07:30", "27/12/2026", "07:30 27/12/2026", datetime attr, v.v.
-   */
-  function parseToIso(raw, dateCtx) {
-    if (!raw) return '';
-    const s = raw.trim();
-
-    // Thử parse trực tiếp (datetime attr kiểu ISO)
-    if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(s)) {
-      return s.includes('+') || s.endsWith('Z') ? s : s + '+07:00';
-    }
-
-    // Extract giờ
-    const timeMatches = [...s.matchAll(RX_TIME)];
-    const hh = timeMatches[0] ? timeMatches[0][1].padStart(2, '0') : null;
-    const mm = timeMatches[0] ? timeMatches[0][2] : '00';
-
-    // Extract ngày
-    let yyyy = null, mo = null, dd = null;
-    const dateMatches = [...s.matchAll(RX_DATE)];
-    if (dateMatches.length) {
-      const g = dateMatches[0];
-      if (g[1]) { // yyyy-mm-dd
-        yyyy = g[1]; mo = g[2].padStart(2, '0'); dd = g[3].padStart(2, '0');
-      } else if (g[4]) { // dd/mm/yyyy
-        dd = g[4].padStart(2, '0'); mo = g[5].padStart(2, '0');
-        yyyy = g[6].length === 2 ? '20' + g[6] : g[6];
-      } else if (g[7]) { // dd/mm (không có năm)
-        dd = g[7].padStart(2, '0'); mo = g[8].padStart(2, '0');
-        yyyy = String(new Date().getFullYear());
-      }
-    }
-
-    // Nếu không có ngày → dùng context (từ header nhóm) hoặc hôm nay
-    if (!yyyy) {
-      const ctx = dateCtx || getTodayHcm();
-      [yyyy, mo, dd] = ctx.split('-');
-    }
-
-    if (hh) return `${yyyy}-${mo}-${dd}T${hh}:${mm}:00+07:00`;
-    if (yyyy) return `${yyyy}-${mo}-${dd}T17:00:00+07:00`;
-    return '';
-  }
-
-  // ═══════════════════════════════════════════════════════════════════════════
-  // DOM ANALYSIS ENGINE
-  // ═══════════════════════════════════════════════════════════════════════════
-
-  /**
-   * Lấy inner text sạch của 1 element (không lấy nested element con quá sâu)
-   */
-  function cleanText(el, maxDepth = 3) {
-    if (!el) return '';
-    // Dùng innerText thay textContent để loại hidden elements
-    return (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
-  }
-
-  /**
-   * Tìm "ngày context" gần nhất phía trên element
-   * — Quét DOM ngược lên, tìm heading/div có chứa ngày (ví dụ: "Thứ 2, 27/12/2026")
-   */
-  function findDateContext(el) {
-    let cur = el.parentElement;
-    for (let depth = 0; depth < 8 && cur && cur !== document.body; depth++) {
-      // Quét tất cả element có thể là date header trong container này
-      const candidates = cur.querySelectorAll(
-        'h1,h2,h3,h4,h5,h6,[class*="date"],[class*="ngay"],[class*="day"],[class*="header"],[class*="title"],[class*="heading"]'
-      );
-      for (const c of candidates) {
-        // Chỉ xét element nằm TRƯỚC el trong DOM
-        if (c.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING) {
-          const txt = cleanText(c);
-          const m = [...txt.matchAll(RX_DATE)];
-          if (m.length) {
-            const g = m[0];
-            if (g[1]) return `${g[1]}-${g[2].padStart(2,'0')}-${g[3].padStart(2,'0')}`;
-            if (g[4]) {
-              const y = g[6]?.length === 2 ? '20'+g[6] : (g[6] || new Date().getFullYear());
-              return `${y}-${g[5].padStart(2,'0')}-${g[4].padStart(2,'0')}`;
-            }
-            if (g[7]) {
-              return `${new Date().getFullYear()}-${g[8].padStart(2,'0')}-${g[7].padStart(2,'0')}`;
-            }
-          }
-        }
-      }
-      cur = cur.parentElement;
-    }
-    return getTodayHcm();
-  }
-
-  /**
-   * Phân tích 1 element, trả về { title, dueAt, description } hoặc null nếu không phải task.
-   * Logic:
-   *   1. Lấy tất cả "leaf text nodes" (td, span, div, p không có con text quan trọng)
-   *   2. Phân loại: time cell, date cell, title cell, description cell
-   *   3. Ghép lại thành payload
-   */
-  function analyzeElement(el) {
-    // Lấy các ô con trực tiếp có text
-    const leaves = Array.from(el.querySelectorAll('td, th, [class], span, div, p, li, a'))
-      .filter((c) => {
-        // Chỉ lấy element có text trực tiếp (không phải container lớn)
-        const txt = (c.innerText || c.textContent || '').trim();
-        if (!txt || txt.length > 300) return false;
-        // Bỏ qua element có quá nhiều children (container)
-        const directTextLen = [...c.childNodes]
-          .filter((n) => n.nodeType === 3)
-          .map((n) => n.textContent.trim())
-          .join('').length;
-        return directTextLen > 0 || c.children.length === 0;
-      });
-
-    // Nếu không có lá → lấy text thô của element
-    const allTexts = leaves.length
-      ? leaves.map((c) => ({ el: c, txt: (c.innerText || c.textContent || '').replace(/\s+/g, ' ').trim() }))
-      : [{ el, txt: cleanText(el) }];
-
-    // Phân loại từng ô
-    const timeCells = [];
-    const dateCells = [];
-    const titleCells = [];
-    const descCells = [];
-
-    for (const { el: cell, txt } of allTexts) {
-      if (!txt || RX_NOISE.test(txt)) continue;
-
-      const hasTime = RX_TIME.test(txt);
-      const hasDate = RX_DATE.test(txt);
-      const isShort = txt.length < 20;
-
-      if (hasTime && isShort) { timeCells.push(txt); continue; }
-      if (hasDate && isShort) { dateCells.push(txt); continue; }
-      if (txt.length >= 8 && txt.length <= 200) {
-        // Heuristic: ô dài vừa phải = tiêu đề hoặc mô tả
-        if (titleCells.length === 0) titleCells.push(txt);
-        else descCells.push(txt);
-      }
-    }
-
-    // Phải có tiêu đề
-    const title = titleCells[0] || '';
-    if (!title || title.length < 4) return null;
-
-    // Ghép thời gian
-    const dateCtx = findDateContext(el);
-    const timeRaw = timeCells[0] || dateCells[0] || '';
-    const dueAt = parseToIso(timeRaw, dateCtx);
-
-    const description = descCells.slice(0, 2).join(' · ');
-
-    return { title, dueAt, description };
-  }
-
-  /**
-   * Tìm "repeated structure" — tập hợp element cùng tag/class lặp lại >= 2 lần
-   * trong cùng 1 container. Đây thường là danh sách task/lịch.
-   */
-  function findRepeatedContainers() {
-    // Tìm tất cả tr, li, và div/article có class lặp lại
-    const groups = new Map(); // key: parentPath + tagName + className → Set<element>
-
-    const candidates = document.querySelectorAll(
-      'tr, li, article, [class*="item"], [class*="row"], [class*="task"], [class*="event"], [class*="schedule"], [class*="mission"], [class*="work"], [class*="card"]'
-    );
-
-    for (const el of candidates) {
-      // Bỏ qua nút ẩn, quá to, hoặc không có text
-      if (!el.offsetParent && el.tagName !== 'TR') continue;
-      const txt = (el.innerText || el.textContent || '').trim();
-      if (txt.length < 5 || txt.length > 600) continue;
-      // Bỏ qua nếu là container quá lớn (> 15 con)
-      if (el.children.length > 15) continue;
-
-      // Key = parent + tag + first class
-      const parent = el.parentElement;
-      if (!parent) continue;
-      const cls = (el.className || '').toString().trim().split(/\s+/)[0] || '';
-      const key = `${parent.tagName}#${parent.id}.${parent.className?.toString().split(' ')[0]}>${el.tagName}.${cls}`;
-
-      if (!groups.has(key)) groups.set(key, []);
-      groups.get(key).push(el);
-    }
-
-    // Chỉ giữ nhóm có >= 2 phần tử (danh sách thực)
-    const result = [];
-    for (const [, els] of groups) {
-      if (els.length >= 2) result.push(...els);
-    }
-    return result;
-  }
-
-  /**
-   * Engine chính: quét toàn trang, tìm và phân tích tất cả task candidates.
-   * Trả về Map<element, { title, dueAt, description }>
-   */
-  function scanPage() {
-    const found = new Map();
-
-    // Bước 1: tìm element lặp lại (heuristic mạnh nhất)
-    const repeated = findRepeatedContainers();
-
-    for (const el of repeated) {
-      if (found.has(el)) continue;
-      const info = analyzeElement(el);
-      if (info) found.set(el, info);
-    }
-
-    // Bước 2: nếu bước 1 tìm được ít → thêm quét element có chứa RX_TIME
-    if (found.size < 3) {
-      const withTime = document.querySelectorAll('tr, li, div, article, section');
-      for (const el of withTime) {
-        if (found.has(el)) continue;
-        if (el.children.length > 15) continue;
-        const txt = (el.innerText || el.textContent || '').trim();
-        if (txt.length < 8 || txt.length > 500) continue;
-        if (!RX_TIME.test(txt) && !RX_TASK_KW.test(txt)) continue;
-        const info = analyzeElement(el);
-        if (info) found.set(el, info);
-      }
-    }
-
-    // Lọc nested: nếu el là con của el khác đã có trong map → bỏ cha
-    const keys = Array.from(found.keys());
-    for (const outer of keys) {
-      for (const inner of keys) {
-        if (outer === inner) continue;
-        if (outer.contains(inner) && found.has(outer) && found.has(inner)) {
-          // Giữ inner (chi tiết hơn), xóa outer
-          found.delete(outer);
-          break;
-        }
-      }
-    }
-
-    return found;
   }
 
   // ═══════════════════════════════════════════════════════════════════════════
@@ -331,18 +72,22 @@
   // SEND TO BACKEND
   // ═══════════════════════════════════════════════════════════════════════════
 
-  function normalizePriority(raw) {
-    const t = String(raw || '').toLowerCase();
-    if (/(urgent|hỏa tốc|khẩn)/.test(t)) return 'urgent';
-    if (/(high|cao|gấp|quan trọng)/.test(t)) return 'high';
-    if (/(low|thấp|nhẹ)/.test(t)) return 'low';
-    return 'medium';
+  function resolveSourceUrl(el) {
+    const a = el.matches('a[href]') ? el : el.querySelector('a[href]');
+    const url = a?.href && /^https?:\/\//i.test(a.href) ? a.href : window.location.href;
+    return Filter.safeUrl(url) || null;
   }
 
-  function resolveSourceUrl(el) {
-    const a = el.querySelector('a[href]');
-    if (a?.href && /^https?:\/\//i.test(a.href)) return a.href;
-    return window.location.href || null;
+  function toPayload(info) {
+    return {
+      external_id: info.externalId,
+      title: info.title,
+      description: info.description,
+      due_at: info.dueAt,
+      priority: info.priority,
+      status: 'pending',
+      source_url: resolveSourceUrl(info.el),
+    };
   }
 
   async function syncTaskPayload(payload, triggerBtn) {
@@ -376,27 +121,43 @@
     }
   }
 
-  async function syncAllTasks(triggerBtn) {
+  /** Kết quả quét của riêng khung này. background.js gọi hàm này trong từng iframe. */
+  function collectFrame() {
     const scanned = scanPage();
-    const payloads = [];
+    // Không xác định được ngày → không gửi, để người dùng tự chọn thay vì lưu sai
+    const dated = scanned.filter((info) => info.dueAt);
+    return { items: dated.map(toPayload), undated: scanned.length - dated.length };
+  }
+  globalThis.TaskFlowCollectFrame = collectFrame;
 
-    for (const [el, info] of scanned) {
-      if (!info.title || info.title.length < 4) continue;
-      payloads.push({
-        title: info.title,
-        description: info.description || '',
-        due_at: info.dueAt || `${getTodayHcm()}T17:00:00+07:00`,
-        priority: 'medium',
-        status: 'pending',
-        source_url: resolveSourceUrl(el),
-      });
+  /** Gom lịch của trang ngoài và mọi iframe. */
+  async function collectAllFrames() {
+    let frames = [];
+    try {
+      const res = await chrome.runtime.sendMessage({ type: 'COLLECT_FRAMES' });
+      if (res?.ok) frames = res.frames;
+    } catch { /* background không trả lời → chỉ quét khung hiện tại */ }
+    if (!frames.length) frames = [collectFrame()];
+
+    const unique = new Map();
+    for (const item of frames.flatMap((f) => f.items)) {
+      const key = `${item.title}|${item.due_at}`;
+      if (!unique.has(key)) unique.set(key, item);
     }
+    return { payloads: [...unique.values()], undated: frames.reduce((n, f) => n + f.undated, 0) };
+  }
+
+  async function syncAllTasks(triggerBtn) {
+    const { payloads, undated } = await collectAllFrames();
 
     if (payloads.length === 0) {
-      showToast('error', 'Không tìm thấy mục nào', 'Trang này không phát hiện được lịch/nhiệm vụ. Dùng nút "+ Lưu" ở góc phải để nhập tay.', 6000);
+      if (undated > 0) {
+        showToast('error', `${undated} mục chưa rõ ngày`, 'Bấm nút "+ Lưu · chọn giờ" cạnh từng mục để tự chọn ngày giờ.', 7000);
+      } else {
+        showToast('error', 'Không tìm thấy mục nào', 'Trang này không phát hiện được lịch/nhiệm vụ. Dùng nút "+ Lưu vào lịch trình" ở góc phải để nhập tay.', 6000);
+      }
       return;
     }
-
     if (triggerBtn) { triggerBtn.disabled = true; triggerBtn.textContent = `Đang lưu ${payloads.length} mục...`; }
     const toast = showToast('loading', `Đang lưu ${payloads.length} mục...`, 'Vui lòng chờ.', 0);
 
@@ -409,8 +170,11 @@
       if (createdCount > 0) parts.push(`✅ ${createdCount} mới`);
       if (duplicateCount > 0) parts.push(`⚠️ ${duplicateCount} đã có`);
       if (errorCount > 0) parts.push(`❌ ${errorCount} lỗi`);
+      if (undated > 0) parts.push(`🕒 ${undated} chưa rõ ngày, cần tự chọn`);
 
-      if (createdCount > 0) {
+      if (createdCount === 0 && errorCount === 0 && undated > 0) {
+        toast.update('error', `Còn ${undated} mục chưa lưu vì không rõ ngày`, parts.join('  ·  '), 7000);
+      } else if (createdCount > 0) {
         toast.update('success', 'Đã lưu xong!', parts.join('  ·  '), 6000);
         if (triggerBtn) { triggerBtn.textContent = `✓ ${createdCount} mục đã lưu`; triggerBtn.classList.add('tf-ext-saved-all'); }
       } else if (duplicateCount > 0) {
@@ -425,9 +189,8 @@
       if (triggerBtn) {
         triggerBtn.disabled = false;
         setTimeout(() => {
-          if (!triggerBtn.classList.contains('tf-ext-saved-all') && !triggerBtn.classList.contains('tf-ext-duplicate')) {
-            triggerBtn.textContent = '⬆ Lưu tất cả mục';
-          }
+          triggerBtn.classList.remove('tf-ext-saved-all', 'tf-ext-duplicate');
+          triggerBtn.textContent = '⬆ Lưu tất cả mục';
         }, 6000);
       }
     }
@@ -437,42 +200,335 @@
   // GẮN NÚT VÀO TỪNG ROW
   // ═══════════════════════════════════════════════════════════════════════════
 
-  function attachButtonToItem(el, info) {
-    if (!(el instanceof HTMLElement)) return;
-    if (el.dataset.tfExtInjected === 'true') return;
-    el.dataset.tfExtInjected = 'true';
+  const buttons = new Map(); // button → { key, info }
+  const autoStatus = new Map(); // khóa của mục → sent | duplicate | pending | review | failed
+  const statusOf = (info) => autoStatus.get(Filter.keyOf({ title: info.title, due_at: info.dueAt }));
 
+  function renderButton(btn, info) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}:\d{2})/.exec(info.dueAt);
+    const when = m ? `${m[4]} ${m[3]}/${m[2]}/${m[1]}` : '';
+    btn.className = 'tf-ext-save-btn';
+    btn.textContent = m ? `+ Lưu · ${m[4]} ${m[3]}/${m[2]}` : '+ Lưu · chọn giờ';
+    const status = statusOf(info);
+    if (status === 'sent' || status === 'duplicate') {
+      btn.textContent = `✓ Tự lưu${m ? ` · ${m[4]} ${m[3]}/${m[2]}` : ''}`;
+      btn.classList.add('tf-ext-saved');
+    } else if (status === 'done') {
+      btn.textContent = '✓ Đã xong trên app';
+      btn.classList.add('tf-ext-saved');
+    } else if (status === 'saved') {
+      btn.textContent = '✓ Đã có trên app';
+      btn.classList.add('tf-ext-saved');
+    } else if (status === 'pending') {
+      btn.textContent = '⏳ Chờ gửi';
+      btn.classList.add('tf-ext-duplicate');
+    }
+    btn.title = `Lưu vào lịch trình: ${info.title}\n${when || 'Không tìm thấy ngày trên trang, bấm để tự chọn'}`;
+  }
+
+  function createButton() {
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.className = 'tf-ext-save-btn';
-    btn.textContent = '+ Lưu';
-    btn.title = `Lưu vào lịch trình: ${info.title}`;
     btn.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
-      syncTaskPayload({
-        title: info.title,
-        description: info.description || '',
-        due_at: info.dueAt || '',
-        priority: 'medium',
-        status: 'pending',
-        source_url: resolveSourceUrl(el),
-      }, btn);
+      const state = buttons.get(btn);
+      if (state) syncTaskPayload(toPayload(state.info), btn);
     });
-
-    // Gắn vào ô cuối cùng (td) hoặc append vào el
-    const lastTd = el.tagName === 'TR'
-      ? el.querySelector('td:last-child')
-      : null;
-    (lastTd || el).appendChild(btn);
+    return btn;
   }
 
+  function paintButton(btn, info) {
+    const key = JSON.stringify([info.title, info.dueAt, info.description, info.priority, statusOf(info)]);
+    if (buttons.get(btn)?.key !== key) renderButton(btn, info);
+    buttons.set(btn, { key, info });
+  }
+
+  /** Đồng bộ nút với kết quả quét mới nhất: trang đổi tuần/đổi giờ thì nút cũng đổi theo. */
   function scanAndAttachButtons() {
+    const free = new Map(); // mount → các nút đang có
+    for (const btn of buttons.keys()) {
+      if (!btn.isConnected) { buttons.delete(btn); continue; }
+      const p = btn.parentElement;
+      if (!free.has(p)) free.set(p, []);
+      free.get(p).push(btn);
+    }
     const found = scanPage();
-    for (const [el, info] of found) {
-      attachButtonToItem(el, info);
+    for (const info of found) {
+      let btn = free.get(info.mount)?.shift();
+      const isNew = !btn;
+      if (isNew) btn = createButton();
+      paintButton(btn, info);
+      if (isNew) info.mount.appendChild(btn);
+    }
+    for (const list of free.values()) {
+      for (const btn of list) { buttons.delete(btn); btn.remove(); }
+    }
+    return found;
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // TỰ ĐỘNG LỌC: nhận biết tab lịch đang mở, gửi kết quả quét cho background lọc
+  // ═══════════════════════════════════════════════════════════════════════════
+
+  const RX_CALENDAR = /^lịch (của tôi|cá nhân|cơ quan|đơn vị|lãnh đạo .{2,40})$/i;
+  const PRIVATE_SEL = '[class*="chat" i],[class*="message" i],[class*="conversation" i],[contenteditable="true"]';
+  const textOf = (el) => (el.textContent || '').normalize('NFC').replace(/\s+/g, ' ').trim();
+
+  /** Các nút "Lịch lãnh đạo UBND / Lịch lãnh đạo đơn vị / Lịch của tôi". */
+  function calendarTabs() {
+    return [...document.querySelectorAll('button,a,li,div,span,p,label')].filter(
+      (el) => !el.childElementCount && el.textContent.length < 60 && RX_CALENDAR.test(textOf(el)) && isShown(el)
+    );
+  }
+
+  /** Tên tab lịch đang chọn, hoặc '' nếu không chắc. */
+  function activeCalendar() {
+    const tabs = calendarTabs();
+    if (tabs.length < 2) return '';
+    let level = tabs;
+    for (let depth = 0; depth < 4 && new Set(level).size === level.length; depth++) {
+      const flagged = level.filter((el) =>
+        el.getAttribute('aria-selected') === 'true' || el.getAttribute('aria-pressed') === 'true' ||
+        /^(active|on|checked)$/.test(el.getAttribute('data-state') || '') || /(^|[\s_-])(active|selected)(\s|$)/i.test(el.getAttribute('class') || ''));
+      if (flagged.length === 1) return textOf(flagged[0]);
+      // Không có dấu hiệu rõ: nút đang chọn là nút duy nhất có màu khác các nút còn lại
+      if (level.length >= 3) {
+        const looks = level.map((el) => { const s = getComputedStyle(el); return [s.backgroundColor, s.borderTopColor, s.color, s.fontWeight].join(); });
+        const odd = level.filter((_, i) => looks.indexOf(looks[i]) === looks.lastIndexOf(looks[i]));
+        if (odd.length === 1 && new Set(looks).size === 2) return textOf(odd[0]);
+      }
+      level = level.map((el) => el.parentElement || el);
+    }
+    return '';
+  }
+
+  const HEADING_SEL = 'h1,h2,h3,h4,h5,h6,legend,caption,[class*="page-title" i],[class*="panel-title" i],[class*="card-title" i],[class*="box-title" i],[class*="caption" i]';
+  const CURRENT_SEL = '[aria-selected="true"],[aria-current]:not([aria-current="false"]),[class*="active" i],[class*="selected" i],[class*="current" i],[class*="breadcrumb" i] :last-child';
+
+  /**
+   * Mục chứa dòng này ("Việc đã giao", "Văn bản chờ xử lý"): tiêu đề gần nhất phía trên,
+   * không có thì lấy menu/tab đang chọn. Hai dấu hiệu trái nhau thì bỏ, không đoán.
+   */
+  function sectionFinder(found) {
+    const short = (el) => el.textContent.length < 90 && !el.closest('[class*="tf-ext-"]') && isShown(el);
+    const inItem = (el) => found.some((i) => i.el.contains(el));
+    const heads = [...document.querySelectorAll(HEADING_SEL)].filter((el) => short(el) && textOf(el) && !inItem(el));
+    const current = [...document.querySelectorAll(CURRENT_SEL)].filter((el) => short(el) && !inItem(el)).map(textOf).concat(document.title);
+    const byRole = new Map(current.map((t) => [Filter.roleOfSection(t), t]).filter(([role]) => role));
+    const fallback = byRole.size === 1 ? [...byRole.values()][0] : '';
+    return (el) => {
+      const above = heads.filter((h) => h.contains(el) || el.contains(h) || h.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING).pop();
+      const text = above ? textOf(above) : '';
+      return Filter.roleOfSection(text) ? text : fallback;
+    };
+  }
+
+  /** Danh sách "chờ xử lý" chứa mục này, để lần sau biết mục nào đã rời danh sách. */
+  function todoListOf(section) {
+    if (Filter.roleOfSection(section) !== 'todo') return undefined;
+    const u = new URL(window.location.href);
+    return `${u.origin}${u.pathname.replace(/;.*$/, '')}${u.hash.replace(/[?&].*$/, '')}|${Filter.listName(section)}`.slice(0, 600);
+  }
+
+  /** Các danh sách "chờ xử lý" đang thấy: mã danh sách → { name, keys }. */
+  function addSeen(lists, found) {
+    const sectionOf = sectionFinder(found);
+    for (const info of found) {
+      const name = sectionOf(info.el);
+      const id = todoListOf(name);
+      if (!id) continue;
+      const count = /[([]\s*(\d+)\s*[)\]]|\s(\d+)$/.exec(name);
+      lists[id] = lists[id] || { name: name.replace(/\s*[([]?\d+[)\]]?\s*$/, ''), total: count ? Number(count[1] || count[2]) : 0, keys: [] };
+      const key = Filter.keyOf({ title: info.title, due_at: info.dueAt });
+      if (!lists[id].keys.includes(key)) lists[id].keys.push(key);
+    }
+    return lists;
+  }
+
+  let lastSeen = '';
+  async function reportLists(lists) {
+    const signature = JSON.stringify(lists);
+    if (signature === lastSeen) return;
+    lastSeen = signature;
+    for (const [id, { name, total, keys }] of Object.entries(lists)) {
+      if (keys.length < total) continue; // trang ghi "(12)" mà chỉ thấy 10 → chưa đọc hết, không kết luận gì
+      await chrome.runtime.sendMessage({ type: 'LIST_SEEN', list: { id, name, keys } });
     }
   }
+
+  let lastAuto = '';
+  const isChatPage = () => /chat|message|tin-?nhan/i.test(window.location.pathname + window.location.hash);
+
+  async function runAutoFilter(found) {
+    if (!filterConfig.auto || isChatPage()) return;
+    const calendar = activeCalendar();
+    const sectionOf = sectionFinder(found);
+    const items = found
+      .filter((info) => !info.el.closest(PRIVATE_SEL))
+      .map((info) => {
+        const section = calendar ? '' : sectionOf(info.el);
+        return { payload: toPayload(info), issued: info.issued, calendar, section, list: todoListOf(section), status: info.status, doc: info.doc };
+      });
+    const signature = JSON.stringify(items);
+    if (!items.length || signature === lastAuto) return;
+    lastAuto = signature;
+    try {
+      const res = await chrome.runtime.sendMessage({ type: 'AUTO_FILTER', items });
+      for (const [key, status] of Object.entries(res?.statuses || {})) autoStatus.set(key, status);
+      for (const [btn, { info }] of buttons) paintButton(btn, info);
+      if (!res?.ok) lastAuto = ''; // lần quét sau thử lại
+    } catch {
+      lastAuto = '';
+    }
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // TỰ SANG TRANG: đọc trang 2, 3... của danh sách rồi quay về trang 1
+  // Tiến độ để trong sessionStorage vì nhiều phần mềm tải lại cả trang mỗi lần sang trang
+  // ═══════════════════════════════════════════════════════════════════════════
+
+  const PAGING_KEY = 'tf-ext-paging';
+  const IDLE_MS = 3000; // chỉ sang trang khi người dùng ngừng thao tác
+  const REREAD_MS = 2 * 3600e3;
+  const DIALOG_SEL = 'dialog[open],[role="dialog"],[aria-modal="true"],.modal.show,.modal.in,.tf-ext-modal-backdrop';
+  let autoSite = false; // trang này có được bật tự động không, hỏi background
+  let paging = false;
+  let visiting = false;
+  let lastInput = 0;
+  for (const type of ['pointerdown', 'keydown', 'wheel', 'touchstart']) {
+    document.addEventListener(type, (e) => { if (e.isTrusted) lastInput = Date.now(); }, { capture: true, passive: true });
+  }
+
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  function loadPaging() {
+    try { return { run: null, done: {}, ...JSON.parse(sessionStorage.getItem(PAGING_KEY)) }; } catch { return { run: null, done: {} }; }
+  }
+  function savePaging(state) {
+    try { sessionStorage.setItem(PAGING_KEY, JSON.stringify(state)); return true; } catch { return false; }
+  }
+  const titlesOf = (found) => found.map((i) => `${i.title}|${i.dueAt}`).join('\n');
+  const hashOf = (text) => { let h = 5381; for (const ch of text) h = (h * 33 + ch.codePointAt(0)) % 4294967291; return h.toString(36); };
+  const findPager = (found) => globalThis.TaskFlowPager.find(found.map((i) => i.el));
+
+  /** Đang chọn dòng, gõ dở hoặc mở hộp thoại thì không đụng vào trang. */
+  function userIsBusy() {
+    const a = document.activeElement;
+    return (!document.hidden && Date.now() - lastInput < IDLE_MS) ||
+      [...document.querySelectorAll(DIALOG_SEL)].some(isShown) ||
+      Boolean(a?.matches('textarea,[contenteditable="true"],input:not([type="button"]):not([type="submit"])') && (a.value || a.textContent)) ||
+      [...document.querySelectorAll('td input[type="checkbox"],li input[type="checkbox"],[role="row"] input[type="checkbox"]')].some((c) => c.checked);
+  }
+
+  /** Chờ danh sách đổi nội dung sau khi bấm. Trang tải lại hoàn toàn thì lần nạp sau sẽ làm tiếp. */
+  async function waitForPage(before, expected) {
+    for (let i = 0; i < 20; i++) {
+      await sleep(500);
+      const found = scanPage();
+      if (found.length && titlesOf(found) !== before && (expected === null || findPager(found)?.current === expected)) return true;
+    }
+    return false;
+  }
+
+  /** Liên kết "javascript:..." chỉ chạy khi bấm từ phía trang, Chrome chặn nếu extension bấm trực tiếp. */
+  async function pressPageButton(button) {
+    if (!/^\s*javascript:/i.test(button.closest('a[href]')?.getAttribute('href') || '')) { button.click(); return; }
+    button.setAttribute('data-tf-page-button', '');
+    try { await chrome.runtime.sendMessage({ type: 'PRESS_PAGE_BUTTON' }); } finally { button.removeAttribute('data-tf-page-button'); }
+  }
+
+  async function readMorePages(found) {
+    const max = Number(filterConfig.maxPages) || 1;
+    if (paging || visiting || !autoSite || !filterConfig.auto || isChatPage() || calendarTabs().length) return;
+    const state = loadPaging();
+    if (state.run && Date.now() - state.run.t > 60000) state.run = null; // lượt trước bị bỏ dở
+    if (!found.length) return;
+    let pager = findPager(found);
+    if (!pager) { await reportLists(addSeen({}, found)); return; } // chỉ có một trang: đã thấy trọn danh sách
+
+    if (!state.run) {
+      if (max < 2) return;
+      const key = hashOf(titlesOf(found));
+      if (pager.current !== 1 || !pager.page(2) || Date.now() - (state.done[key] || 0) < REREAD_MS) return;
+      if (userIsBusy()) { setTimeout(scheduleScan, IDLE_MS); return; }
+      state.run = { key, expected: 1, read: 1, back: false, steps: 0, t: Date.now(), lists: {}, all: false };
+    }
+
+    paging = true;
+    const { run } = state;
+    const startedAt = Date.now();
+    const toast = document.hidden ? null : showToast('loading', 'Đang đọc các trang của danh sách', 'Bấm vào trang nếu bạn muốn dừng.', 0);
+    let stopped = false;
+    try {
+      while (pager && run.steps < max * 2 + 2) {
+        if (lastInput > startedAt) { stopped = true; break; }
+        if (!run.back) {
+          if (pager.current === run.expected) {
+            run.read = Math.max(run.read, pager.current);
+            addSeen(run.lists, found);
+            run.all = !pager.page(pager.current + 1); // tới trang cuối mới coi là đọc trọn
+          }
+          if (pager.current !== run.expected || pager.current >= max || !pager.page(pager.current + 1)) run.back = true;
+        }
+        if (run.back && pager.current === 1) break;
+        const button = run.back ? pager.towardFirst() : pager.page(pager.current + 1);
+        if (!button) break;
+        run.expected = run.back ? null : pager.current + 1;
+        run.steps++;
+        run.t = Date.now();
+        if (!savePaging(state)) break; // không nhớ được tiến độ thì không sang trang, tránh lặp mãi
+        const before = titlesOf(found);
+        await pressPageButton(button);
+        if (!(await waitForPage(before, run.expected))) {
+          if (run.back) break;
+          run.back = true;
+        }
+        found = scanAndAttachButtons();
+        await runAutoFilter(found);
+        pager = findPager(found);
+      }
+    } finally {
+      state.done[run.key] = Date.now();
+      for (const [k, t] of Object.entries(state.done)) if (Date.now() - t > REREAD_MS) delete state.done[k];
+      state.run = null;
+      savePaging(state);
+      paging = false;
+      if (run.all) await reportLists(run.lists).catch(() => {});
+      if (stopped) toast?.update('duplicate', 'Đã dừng đọc', `Mới đọc ${run.read} trang.`, 3000);
+      else toast?.update('success', `Đã đọc ${run.read} trang`, '', 2500);
+    }
+  }
+  /** background hỏi trước khi đóng tab nền. */
+  globalThis.TaskFlowPagingBusy = () => paging || Boolean(loadPaging().run);
+
+  async function loadAutoSite() {
+    autoSite = Boolean((await chrome.runtime.sendMessage({ type: 'AUTO_STATUS' }))?.on);
+  }
+
+  /** Chỉ chạy trong tab nền do extension tự mở: bấm lần lượt từng tab lịch để quét hết. */
+  globalThis.TaskFlowVisitCalendars = async () => {
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    for (let i = 0; i < 10 && !calendarTabs().length; i++) await wait(1000);
+    const names = [...new Set(calendarTabs().map(textOf))];
+    visiting = true;
+    for (const name of names) {
+      calendarTabs().find((el) => textOf(el) === name)?.click();
+      await wait(3500);
+      await runAutoFilter(scanAndAttachButtons());
+    }
+    visiting = false;
+    return names.length;
+  };
+
+  async function loadFilterConfig() {
+    const { filter } = await chrome.storage.sync.get({ filter: null });
+    filterConfig = Filter.mergeConfig(filter);
+  }
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area !== 'sync' || !(changes.filter || changes.sites || changes.apiToken || changes.backendUrl)) return;
+    lastAuto = '';
+    loadFilterConfig().then(loadAutoSite).catch(() => {}).then(scheduleScan);
+  });
 
   // ═══════════════════════════════════════════════════════════════════════════
   // QUICK CAPTURE MODAL
@@ -540,7 +596,8 @@
     const submitBtn = backdrop.querySelector('.tf-ext-btn-submit');
 
     titleInput.value = prefill.title || document.title || '';
-    dueInput.value = getDefaultDatetimeLocal();
+    // Mục quét được nhưng không rõ ngày: để trống, buộc người dùng chọn
+    dueInput.value = prefill.title ? '' : getDefaultDatetimeLocal();
     prioritySelect.value = prefill.priority || 'medium';
     descInput.value = prefill.description || selectedText;
     urlInput.value = sourceUrl;
@@ -606,15 +663,46 @@
   // BOOT
   // ═══════════════════════════════════════════════════════════════════════════
 
-  // Chạy lần đầu sau khi DOM ổn định
-  setTimeout(scanAndAttachButtons, 800);
-  injectFloatingButton();
+  const isTopFrame = window === window.top;
+  let lastScan = 0;
+  let scanTimer = null;
 
-  // Theo dõi DOM thay đổi (SPA navigation, lazy load)
-  let debounceTimer = null;
-  const observer = new MutationObserver(() => {
-    clearTimeout(debounceTimer);
-    debounceTimer = setTimeout(scanAndAttachButtons, 600);
+  function runScan() {
+    scanTimer = null;
+    const found = scanAndAttachButtons();
+    lastScan = Date.now();
+    runAutoFilter(found).then(() => readMorePages(found)).catch(() => {});
+    // Nút nổi chỉ có ở trang ngoài cùng; iframe chỉ có nút cạnh từng mục
+    if (isTopFrame) injectFloatingButton();
+  }
+
+  function scheduleScan() {
+    if (scanTimer) return;
+    scanTimer = setTimeout(runScan, Math.max(600, 2000 - (Date.now() - lastScan)));
+  }
+
+  // Lịch có thể nằm trong iframe tải sau hoặc khác tên miền → nhờ background nạp script vào đó
+  if (isTopFrame) {
+    injectFloatingButton();
+    const injectFrames = () => chrome.runtime.sendMessage({ type: 'INJECT_FRAMES' })?.catch(() => {});
+    if (document.querySelector('iframe')) injectFrames();
+    document.addEventListener('load', (e) => { if (e.target?.tagName === 'IFRAME') injectFrames(); }, true);
+  }
+  loadFilterConfig().then(loadAutoSite).catch(() => {}).then(() => { if (!scanTimer) scanTimer = setTimeout(runScan, 800); });
+
+  // Theo dõi DOM thay đổi (SPA navigation, lazy load), bỏ qua thay đổi do chính extension tạo ra
+  const isOurs = (n) => n.nodeType === 1 && /(^|\s)tf-ext-/.test(n.getAttribute('class') || '');
+  const observer = new MutationObserver((records) => {
+    const external = records.some((r) => {
+      const host = r.target.nodeType === 1 ? r.target : r.target.parentElement;
+      if (host?.closest('[class*="tf-ext-"]')) return false;
+      return r.type === 'characterData' || ![...r.addedNodes, ...r.removedNodes].every(isOurs);
+    });
+    if (external) scheduleScan();
   });
-  observer.observe(document.body, { childList: true, subtree: true });
+  // Chuyển tab có khi chỉ đổi class, DOM không thêm bớt gì → quét lại sau mỗi lần bấm trên trang
+  document.addEventListener('click', (e) => {
+    if (!e.target.closest?.('[class*="tf-ext-"]')) scheduleScan();
+  }, true);
+  observer.observe(document.body, { childList: true, subtree: true, characterData: true });
 })();
