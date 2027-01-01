@@ -1,7 +1,8 @@
 import { Bell, BellOff, Loader2, Send, Smartphone } from 'lucide-react';
 import { useNotifications } from '../hooks/useNotifications.js';
+import ReminderPrefs from './ReminderPrefs.jsx';
 
-export default function NotificationSettings({ sessionToken, notify }) {
+export default function NotificationSettings({ sessionToken, profile, onProfileUpdated, notify }) {
   const { supported, permission, subscribed, loading, subscribe, unsubscribe, sendTest } =
     useNotifications(sessionToken);
 
@@ -13,7 +14,7 @@ export default function NotificationSettings({ sessionToken, notify }) {
     } else {
       const res = await subscribe();
       if (res.ok) {
-        notify('success', 'Đã bật thông báo đẩy! Bạn sẽ nhận nhắc trước 30 phút mỗi deadline.');
+        notify('success', 'Đã bật thông báo đẩy trên thiết bị này.');
       } else if (res.reason === 'permission_denied') {
         notify(
           'error',
@@ -42,7 +43,7 @@ export default function NotificationSettings({ sessionToken, notify }) {
           <div>
             <h2 className="text-base font-bold">Thông báo đẩy (Push Notification)</h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Nhắc lịch trước 30 phút ngay cả khi không mở app.
+              Nhắc việc trong ngày ngay cả khi không mở app.
             </p>
           </div>
         </div>
@@ -81,7 +82,7 @@ export default function NotificationSettings({ sessionToken, notify }) {
           <div>
             <h2 className="text-base font-bold">Thông báo đẩy (Push Notification)</h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Nhắc lịch trước 30 phút ngay cả khi đóng tab, chỉ cần trình duyệt đang chạy.
+              Nhắc việc theo khung giờ bạn chọn, kể cả khi đã đóng TaskFlow.
             </p>
           </div>
         </div>
@@ -97,11 +98,21 @@ export default function NotificationSettings({ sessionToken, notify }) {
           Hoạt động như thế nào?
         </div>
         <ul className="text-xs text-slate-500 dark:text-slate-400 space-y-1 ml-5 list-disc leading-relaxed">
-          <li>Mỗi 5 phút server kiểm tra task nào đến hạn trong 30 phút tới.</li>
-          <li>Thông báo hiện ngay trên màn hình, kể cả khi tab TaskFlow đóng.</li>
-          <li>Mỗi task chỉ nhắc 1 lần trong ngày, không bị spam.</li>
+          <li>Cần bật riêng trên từng thiết bị (máy tính, điện thoại) bạn muốn nhận.</li>
+          <li>Ngày không có gì cần nhắc thì không gửi. Cuối tuần chỉ nhắc khi có lịch hoặc việc.</li>
+          <li>Cuộc họp đã diễn ra không bị tính là việc chưa xong.</li>
+          <li>iPhone/iPad: mở bằng Safari → Chia sẻ → Thêm vào MH chính, rồi bật trong app đó.</li>
         </ul>
       </div>
+
+      <ReminderPrefs
+        sessionToken={sessionToken}
+        profile={profile}
+        onProfileUpdated={onProfileUpdated}
+        canTest={subscribed}
+        sendTest={sendTest}
+        notify={notify}
+      />
 
       {permission === 'denied' && (
         <div className="rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800/60 p-3.5 text-xs text-rose-800 dark:text-rose-200 leading-relaxed">

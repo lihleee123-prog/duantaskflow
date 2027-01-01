@@ -136,7 +136,12 @@ export default function SettingsView({ sessionToken, profile, onProfileUpdated, 
   return (
     <div className="max-w-3xl space-y-5">
       {/* 0. Push Notification */}
-      <NotificationSettings sessionToken={sessionToken} notify={notify} />
+      <NotificationSettings
+        sessionToken={sessionToken}
+        profile={profile}
+        onProfileUpdated={onProfileUpdated}
+        notify={notify}
+      />
       {/* 1. Chrome Extension API Token */}
       <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
         <div className="flex items-start gap-3">

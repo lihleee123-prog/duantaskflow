@@ -7,7 +7,9 @@ import {
   ExternalLink,
   Pencil,
   Trash2,
+  UserRound,
 } from 'lucide-react';
+import { isEnded, isEvent } from '../utils/taskKind.js';
 import {
   buildGoogleCalendarLink,
   formatHcmDateTime,
@@ -92,10 +94,13 @@ export default function TaskCard({
 }) {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   const p = PRIORITY_STYLES[task.priority] || PRIORITY_STYLES.medium;
   const isDone = task.status === 'done';
   const overdue = isTaskOverdue(task);
+  const event = isEvent(task);
+  const ended = !isDone && isEnded(task);
   const gcalUrl = buildGoogleCalendarLink(task);
 
   async function handleToggle() {
@@ -114,10 +119,12 @@ export default function TaskCard({
       return;
     }
     setBusy(true);
+    setDeleting(true);
     try {
       await onDelete(task);
     } finally {
       setBusy(false);
+      setDeleting(false);
       setConfirmDelete(false);
     }
   }
@@ -126,7 +133,7 @@ export default function TaskCard({
     return (
       <div
         className={`group rounded-lg border border-l-[3px] p-2 text-xs transition ${p.border} ${
-          isDone
+          isDone || ended
             ? 'bg-slate-100/80 dark:bg-slate-800/50 border-slate-200 dark:border-slate-700 opacity-70'
             : `${p.chip}`
         }`}
@@ -168,6 +175,8 @@ export default function TaskCard({
               <Clock className="w-3 h-3" />
               {formatHcmTime(task.due_at)}
               {overdue && <span className="font-bold">· Quá hạn</span>}
+              {ended && <span>· Đã diễn ra</span>}
+              {task.assignee && <span className="truncate">· {task.assignee}</span>}
             </div>
           </button>
         </div>
@@ -200,7 +209,7 @@ export default function TaskCard({
   return (
     <div
       className={`rounded-xl border border-l-4 ${p.border} ${
-        isDone
+        isDone || ended
           ? 'bg-white border-slate-200 dark:bg-slate-900 dark:border-slate-800 opacity-70'
           : p.cardTint
       } p-4 shadow-sm hover:shadow transition`}
@@ -233,11 +242,17 @@ export default function TaskCard({
               {p.label}
             </span>
             <span className="px-2 py-0.5 text-[11px] font-medium rounded-full bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-              {STATUS_LABELS[task.status] || task.status}
+              {ended ? 'Đã diễn ra' : event && !isDone ? 'Lịch họp' : STATUS_LABELS[task.status] || task.status}
             </span>
             {overdue && (
               <span className="px-2 py-0.5 text-[11px] font-bold rounded-full bg-rose-600 text-white">
                 Quá hạn
+              </span>
+            )}
+            {task.assignee && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium rounded-full bg-sky-50 text-sky-700 dark:bg-sky-950/60 dark:text-sky-300">
+                <UserRound className="w-3 h-3" />
+                Giao: {task.assignee}
               </span>
             )}
             {task.google_event_id && (
@@ -320,13 +335,13 @@ export default function TaskCard({
               disabled={busy}
               onClick={handleDelete}
               className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition ${
-                confirmDelete
+                confirmDelete || deleting
                   ? 'bg-rose-600 text-white hover:bg-rose-700'
                   : 'text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40'
               }`}
             >
               <Trash2 className="w-3.5 h-3.5" />
-              {confirmDelete ? 'Xác nhận xóa?' : 'Xóa'}
+              {deleting ? 'Đang xóa…' : confirmDelete ? 'Xác nhận xóa?' : 'Xóa'}
             </button>
           </div>
         </div>

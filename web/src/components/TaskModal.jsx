@@ -11,12 +11,16 @@ export default function TaskModal({ open, task, onClose, onSave }) {
   const [priority, setPriority] = useState('medium');
   const [status, setStatus] = useState('pending');
   const [sourceUrl, setSourceUrl] = useState('');
+  const [kind, setKind] = useState('');
+  const [assignee, setAssignee] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
 
   useEffect(() => {
     if (!open) return;
     setError(null);
+    setKind(task?.kind || '');
+    setAssignee(task?.assignee || '');
     if (task) {
       setTitle(task.title || '');
       setDescription(task.description || '');
@@ -60,6 +64,9 @@ export default function TaskModal({ open, task, onClose, onSave }) {
           priority,
           status,
           source_url: sourceUrl.trim() || null,
+          // Chỉ gửi khi có đổi, để vẫn lưu được nếu database chưa có 2 cột này
+          ...(kind !== (task?.kind || '') ? { kind: kind || null } : {}),
+          ...(assignee.trim() !== (task?.assignee || '') ? { assignee: assignee.trim() } : {}),
         },
         task?.id || null
       );
@@ -141,6 +148,44 @@ export default function TaskModal({ open, task, onClose, onSave }) {
                 <option value="in_progress">Đang làm</option>
                 <option value="done">Hoàn thành</option>
               </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label
+                htmlFor="task-kind"
+                className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+              >
+                Loại
+              </label>
+              <select
+                id="task-kind"
+                value={kind}
+                onChange={(e) => setKind(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              >
+                <option value="">Tự nhận biết</option>
+                <option value="task">Việc phải làm xong</option>
+                <option value="event">Lịch, cuộc họp</option>
+              </select>
+            </div>
+            <div>
+              <label
+                htmlFor="task-assignee"
+                className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+              >
+                Người được giao
+              </label>
+              <input
+                id="task-assignee"
+                type="text"
+                maxLength={120}
+                value={assignee}
+                onChange={(e) => setAssignee(e.target.value)}
+                placeholder="Để trống nếu bạn tự làm"
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              />
             </div>
           </div>
 

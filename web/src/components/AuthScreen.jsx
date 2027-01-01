@@ -105,7 +105,7 @@ VITE_SUPABASE_ANON_KEY=your-anon-key`}
           <div className="space-y-3">
             {[
               'Nhắc lịch tự động lúc 07:30 sáng qua email',
-              'Push notification trước 30 phút mỗi deadline',
+              'Nhắc việc sáng, trưa, cuối ngày và trước 30 phút',
               'Lưu công việc từ mọi trang web qua Extension',
               'Đồng bộ Google Calendar tự động',
             ].map((feat) => (

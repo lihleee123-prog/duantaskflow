@@ -16,10 +16,18 @@ import {
   isTaskOverdue,
   toHcmDateKey,
 } from '../utils/timezone.js';
+import { isDelegated, isEnded, isEvent } from '../utils/taskKind.js';
 import TaskCard, { PRIORITY_ORDER, PRIORITY_STYLES } from './TaskCard.jsx';
 
+const SCOPES = [
+  { key: 'all', label: 'Tất cả', match: () => true },
+  { key: 'task', label: 'Việc phải làm', match: (t) => !isEvent(t) && !isDelegated(t) },
+  { key: 'event', label: 'Lịch họp', match: isEvent },
+  { key: 'delegated', label: 'Tôi đã giao', match: isDelegated },
+];
+
 export default function ScheduleView({
-  tasks,
+  tasks: allTasks,
   loading,
   filters,
   onFiltersChange,
@@ -32,6 +40,12 @@ export default function ScheduleView({
   onDownloadIcs,
 }) {
   const [viewMode, setViewMode] = useState('agenda'); // 'agenda' | 'week'
+  const [scope, setScope] = useState('all');
+  const [showPast, setShowPast] = useState(false);
+  const tasks = useMemo(
+    () => allTasks.filter(SCOPES.find((s) => s.key === scope).match),
+    [allTasks, scope]
+  );
   const todayKey = toHcmDateKey(new Date());
   const [weekAnchor, setWeekAnchor] = useState(todayKey);
 
@@ -48,6 +62,7 @@ export default function ScheduleView({
         doneCount += 1;
         continue;
       }
+      if (isEnded(t)) continue; // cuộc họp đã diễn ra: không còn gì phải làm
       if (toHcmDateKey(t.due_at) === todayKey) todayCount += 1;
       if (isTaskOverdue(t)) overdueCount += 1;
       if (t.priority === 'urgent') urgentCount += 1;
@@ -78,9 +93,53 @@ export default function ScheduleView({
     return map;
   }, [tasks]);
 
-  const agendaGroups = useMemo(() => {
-    return Array.from(tasksByDate.entries()).sort(([a], [b]) => a.localeCompare(b));
-  }, [tasksByDate]);
+  // Đang tìm kiếm hoặc xem việc đã xong thì hiện hết, không giấu ngày cũ
+  const showAllDays = Boolean(filters.search.trim()) || filters.status === 'done';
+
+  const { overdueTasks, agendaGroups, pastGroups, pastCount } = useMemo(() => {
+    const groups = Array.from(tasksByDate.entries()).sort(([a], [b]) => a.localeCompare(b));
+    if (showAllDays) return { overdueTasks: [], agendaGroups: groups, pastGroups: [], pastCount: 0 };
+
+    const before = groups.filter(([key]) => key < todayKey);
+    const past = before
+      .map(([key, list]) => [key, list.filter((t) => !isTaskOverdue(t))])
+      .filter(([, list]) => list.length > 0)
+      .reverse();
+    return {
+      overdueTasks: before.flatMap(([, list]) => list.filter(isTaskOverdue)),
+      agendaGroups: groups.filter(([key]) => key >= todayKey),
+      pastGroups: past,
+      pastCount: past.reduce((n, [, list]) => n + list.length, 0),
+    };
+  }, [tasksByDate, todayKey, showAllDays]);
+
+  const renderGroup = ([dateKey, groupTasks]) => (
+    <section key={dateKey} className="space-y-2.5">
+      <div className="flex items-center gap-2">
+        <h2 className="text-sm font-bold capitalize text-slate-800 dark:text-slate-100">
+          {formatHcmLongDate(dateKey)}
+        </h2>
+        {dateKey === todayKey && (
+          <span className="px-2 py-0.5 rounded-full bg-indigo-600 text-white text-[11px] font-semibold">
+            Hôm nay
+          </span>
+        )}
+        <span className="text-xs text-slate-400 font-medium">({groupTasks.length})</span>
+      </div>
+      <div className="space-y-2.5">{groupTasks.map(renderCard)}</div>
+    </section>
+  );
+
+  const renderCard = (task) => (
+    <TaskCard
+      key={task.id}
+      task={task}
+      onToggleDone={onToggleDone}
+      onEdit={onEditTask}
+      onDelete={onDeleteTask}
+      onDownloadIcs={onDownloadIcs}
+    />
+  );
 
   return (
     <div className="space-y-5">
@@ -119,6 +178,28 @@ export default function ScheduleView({
             {stats.doneCount}
           </div>
         </div>
+      </div>
+
+      {/* Lọc theo loại */}
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400 mr-1">
+          Loại:
+        </span>
+        {SCOPES.map(({ key, label }) => (
+          <button
+            key={key}
+            type="button"
+            aria-pressed={scope === key}
+            onClick={() => setScope(key)}
+            className={`px-3 py-1 rounded-full text-xs font-semibold border transition ${
+              scope === key
+                ? 'bg-slate-900 text-white border-slate-900 dark:bg-white dark:text-slate-900 dark:border-white'
+                : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100 dark:bg-slate-900 dark:text-slate-300 dark:border-slate-700'
+            }`}
+          >
+            {label}
+          </button>
+        ))}
       </div>
 
       {/* Bảng chú thích màu cấp độ + lọc nhanh 1 chạm */}
@@ -355,49 +436,46 @@ export default function ScheduleView({
             })}
           </div>
         </div>
-      ) : agendaGroups.length === 0 ? (
+      ) : tasks.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 py-14 px-6 text-center">
           <CalendarDays className="w-10 h-10 mx-auto text-slate-300 dark:text-slate-600 mb-3" />
-          <h3 className="text-base font-semibold">Chưa có công việc nào</h3>
+          <h3 className="text-base font-semibold">
+            {allTasks.length > 0 ? 'Không có mục nào thuộc loại này' : 'Chưa có công việc nào'}
+          </h3>
           <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
             Hãy lưu công việc từ Chrome Extension hoặc nhấn nút "Thêm công việc" để bắt đầu.
           </p>
         </div>
       ) : (
         <div className="space-y-6">
-          {agendaGroups.map(([dateKey, groupTasks]) => {
-            const isToday = dateKey === todayKey;
-            return (
-              <section key={dateKey} className="space-y-2.5">
-                <div className="flex items-center gap-2">
-                  <h2 className="text-sm font-bold capitalize text-slate-800 dark:text-slate-100">
-                    {formatHcmLongDate(dateKey)}
-                  </h2>
-                  {isToday && (
-                    <span className="px-2 py-0.5 rounded-full bg-indigo-600 text-white text-[11px] font-semibold">
-                      Hôm nay
-                    </span>
-                  )}
-                  <span className="text-xs text-slate-400 font-medium">
-                    ({groupTasks.length})
-                  </span>
-                </div>
+          {overdueTasks.length > 0 && (
+            <section className="space-y-2.5">
+              <h2 className="text-sm font-bold text-rose-600 dark:text-rose-400">
+                Quá hạn, chưa xong ({overdueTasks.length})
+              </h2>
+              <div className="space-y-2.5">{overdueTasks.map(renderCard)}</div>
+            </section>
+          )}
 
-                <div className="space-y-2.5">
-                  {groupTasks.map((task) => (
-                    <TaskCard
-                      key={task.id}
-                      task={task}
-                      onToggleDone={onToggleDone}
-                      onEdit={onEditTask}
-                      onDelete={onDeleteTask}
-                      onDownloadIcs={onDownloadIcs}
-                    />
-                  ))}
-                </div>
-              </section>
-            );
-          })}
+          {agendaGroups.map(renderGroup)}
+
+          {agendaGroups.length === 0 && (
+            <p className="py-6 text-center text-sm text-slate-500 dark:text-slate-400">
+              Từ hôm nay trở đi chưa có lịch hay việc nào.
+            </p>
+          )}
+
+          {pastCount > 0 && (
+            <button
+              type="button"
+              aria-expanded={showPast}
+              onClick={() => setShowPast((v) => !v)}
+              className="w-full py-2.5 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+            >
+              {showPast ? 'Ẩn các ngày đã qua' : `Xem các ngày đã qua (${pastCount} mục)`}
+            </button>
+          )}
+          {showPast && pastGroups.map(renderGroup)}
         </div>
       )}
     </div>
