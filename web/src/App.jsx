@@ -15,6 +15,7 @@ import TaskModal from './components/TaskModal.jsx';
 import { usePWA } from './hooks/usePWA.js';
 import { api } from './lib/api.js';
 import { isSupabaseConfigured, supabase } from './lib/supabase.js';
+import { addDaysToDateKey, toHcmDateKey } from './utils/timezone.js';
 
 export default function App() {
   const { canInstall, install, needRefresh, applyUpdate } = usePWA();
@@ -103,10 +104,16 @@ export default function App() {
     if (!token) return;
     setLoadingTasks(true);
     try {
+      const search = filters.search.trim();
+      // Danh sách trả về từ cũ tới mới và có giới hạn: chỉ lấy 90 ngày gần đây để việc mới
+      // không bị đẩy ra ngoài. Khi tìm kiếm hoặc xem việc đã xong thì lấy tất cả.
+      const everything = search || filters.status === 'done';
       const res = await api.listTasks(token, {
         status: filters.status,
         priority: filters.priority,
-        search: filters.search.trim() || undefined,
+        search: search || undefined,
+        from: everything ? undefined : addDaysToDateKey(toHcmDateKey(), -90),
+        limit: 500,
       });
       setTasks(res.tasks || []);
     } catch (err) {
