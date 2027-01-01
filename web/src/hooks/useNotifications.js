@@ -95,7 +95,7 @@ export function useNotifications(token) {
   async function sendSubscriptionToServer(subscription, authToken) {
     if (!authToken) return;
     const json = subscription.toJSON();
-    await fetch(`${API_BASE_URL}/api/notifications/subscribe`, {
+    const res = await fetch(`${API_BASE_URL}/api/notifications/subscribe`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -107,6 +107,7 @@ export function useNotifications(token) {
         userAgent: navigator.userAgent.slice(0, 200),
       }),
     });
+    if (!res.ok) throw new Error(`Server chưa lưu được đăng ký (HTTP ${res.status})`);
     localStorage.setItem(LS_KEY, json.endpoint);
   }
 
@@ -195,18 +196,19 @@ export function useNotifications(token) {
   }, [supported, token]);
 
   /**
-   * Gửi push test qua server.
+   * Gửi push test qua server. Có `slot` thì gửi đúng nội dung thật của khung giờ đó.
    */
-  const sendTest = useCallback(async () => {
+  const sendTest = useCallback(async (slot) => {
     if (!token) return { ok: false, reason: 'not_logged_in' };
     try {
       const res = await fetch(`${API_BASE_URL}/api/notifications/test`, {
         method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify(slot ? { slot } : {}),
       });
       const data = await res.json();
       if (!res.ok) return { ok: false, reason: data.error || `HTTP ${res.status}` };
-      return { ok: true, message: data.message };
+      return { ok: true, message: data.message, sentCount: data.sentCount };
     } catch (err) {
       return { ok: false, reason: err.message };
     }
