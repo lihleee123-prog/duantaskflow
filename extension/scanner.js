@@ -883,6 +883,8 @@
 
       const { events, pre } = splitEvents(titleCell.lines);
       const lastTd = rows[r].cells[rows[r].cells.length - 1];
+      // Cột cuối ("Thao tác") quá hẹp thì nút bị cắt chữ → đặt nút dưới tên việc
+      const under = lastTd !== titleCell.cell && titleCell.cell.parentElement === rows[r] && lastTd.getBoundingClientRect().width < 170;
       const list = events.length
         ? events.map((ev, i) => ({ title: ev.title, extra: [...(i === 0 ? pre : []), ...ev.extra], cands: eventCands(ev, '', week), session: ev.session, timed: true }))
         : [{ title: pre[0] || titleCell.text, extra: pre.slice(1), cands: pre.flatMap((t) => candsFromLead(readLead(t), '', week)) }];
@@ -891,7 +893,7 @@
         const ownTime = it.timed && it.cands.some((c) => c.rank < 3 && c.times.length);
         const e = makeEntry({
           el: rows[r],
-          mount: list.length > 1 ? titleCell.cell : lastTd,
+          mount: list.length > 1 || under ? titleCell.cell : lastTd,
           title: it.title,
           extra: [...it.extra, ...extra],
           cands: [...it.cands, ...(ownTime ? cands.map((c) => ({ ...c, times: [] })) : cands)],
@@ -903,6 +905,7 @@
           secret,
         });
         if (!e) continue;
+        e.under = under && list.length === 1;
         const inSchedule = ctx.date || (titleCol >= 0 && hasTimeCol) || (ctx.outerDate && titleCol >= 0 && RX_TASK_KW.test(labels[titleCol] + e.title));
         if (e.own || inSchedule || e.doc) add(e);
       }

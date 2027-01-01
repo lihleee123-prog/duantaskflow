@@ -19,6 +19,16 @@
   white-space: nowrap;
 }
 
+.tf-ext-save-btn[data-tf-under] {
+  display: flex;
+  width: fit-content;
+  max-width: 100%;
+  box-sizing: border-box;
+  margin: 6px 0 0;
+  white-space: normal;
+  text-align: left;
+}
+
 .tf-ext-save-btn:hover:not(:disabled) {
   background: #4338ca;
 }

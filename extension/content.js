@@ -287,6 +287,7 @@
       const isNew = !btn;
       if (isNew) btn = createButton();
       paintButton(btn, info);
+      btn.toggleAttribute('data-tf-under', Boolean(info.under));
       if (isNew) info.mount.appendChild(btn);
     }
     for (const list of free.values()) {
@@ -664,8 +665,14 @@
   // FLOATING BUTTONS
   // ═══════════════════════════════════════════════════════════════════════════
 
-  function injectFloatingButton() {
-    if (document.getElementById('tf-ext-fab-wrap')) return;
+  /** Trang đã tự lọc thì không cần hai nút nổi. Chỉ hiện ở trang phải bấm tay. */
+  function updateFloatingButtons() {
+    const wrap = document.getElementById('tf-ext-fab-wrap');
+    if (autoSite) wrap?.remove();
+    else if (!wrap) injectFloatingButtons();
+  }
+
+  function injectFloatingButtons() {
 
     const wrap = document.createElement('div');
     wrap.id = 'tf-ext-fab-wrap';
@@ -706,7 +713,7 @@
     lastScan = Date.now();
     runAutoFilter(found).then(() => readMorePages(found)).catch(() => {});
     // Nút nổi chỉ có ở trang ngoài cùng; iframe chỉ có nút cạnh từng mục
-    if (isTopFrame) injectFloatingButton();
+    if (isTopFrame) updateFloatingButtons();
   }
 
   function scheduleScan() {
@@ -716,7 +723,6 @@
 
   // Lịch có thể nằm trong iframe tải sau hoặc khác tên miền → nhờ background nạp script vào đó
   if (isTopFrame) {
-    injectFloatingButton();
     const injectFrames = () => chrome.runtime.sendMessage({ type: 'INJECT_FRAMES' })?.catch(() => {});
     if (document.querySelector('iframe')) injectFrames();
     document.addEventListener('load', (e) => { if (e.target?.tagName === 'IFRAME') injectFrames(); }, true);
