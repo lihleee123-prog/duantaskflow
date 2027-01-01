@@ -39,6 +39,36 @@ const clip = (value, max) => {
   return s.length > max ? `${s.slice(0, max - 1).trimEnd()}…` : s;
 };
 
+const text = (value) => String(value ?? '').normalize('NFC').trim();
+
+/** Người được giao: ô riêng trên app, không có thì lấy từ mô tả extension gửi lên. */
+const RX_ASSIGNEE =
+  / · (?:người (?:thực hiện|xử lý|nhận(?: việc)?|được giao|phụ trách)|(?:cán bộ|chuyên viên) (?:thực hiện|xử lý|phụ trách|được giao)|(?:đơn vị|phòng|cá nhân)[^·:]{0,30} (?:thực hiện|xử lý)|giao cho)\s*:\s*([^·]+)/iu;
+function assigneeOf(task) {
+  if (!isDelegated(task)) return '';
+  return text(task.assignee) || (` · ${text(task.description)}`.match(RX_ASSIGNEE)?.[1] || '').trim();
+}
+
+/** Tên việc trong thông báo. Việc đã giao thì ghi luôn giao cho ai, để không bị cắt mất ở cuối dòng. */
+function nameOf(task, max) {
+  const who = assigneeOf(task);
+  if (!who) return clip(task.title, max);
+  const title = text(task.title).replace(/^\[đã giao\]\s*/i, '').replace(/^\(số [^)]*\)\s*(?=\S)/i, '');
+  return `${clip(title, Math.max(30, max - 25))} (giao ${clip(who, 30)})`;
+}
+
+/** "Hoàng Văn A (2), Trần Thị B và 3 người khác" */
+function peopleLabel(tasks, max = 3) {
+  const count = new Map();
+  for (const t of tasks) {
+    const who = assigneeOf(t);
+    if (who) count.set(who, (count.get(who) || 0) + 1);
+  }
+  const people = [...count].sort((a, b) => b[1] - a[1]);
+  const names = people.slice(0, max).map(([who, n]) => `${clip(who, 30)}${n > 1 ? ` (${n})` : ''}`).join(', ');
+  return people.length > max ? `${names} và ${people.length - max} người khác` : names;
+}
+
 const RANK = { urgent: 0, high: 1, medium: 2, low: 3 };
 const byUrgencyThenTime = (a, b) =>
   (a.priority === 'urgent' ? 0 : 1) - (b.priority === 'urgent' ? 0 : 1) ||
@@ -46,7 +76,7 @@ const byUrgencyThenTime = (a, b) =>
   (RANK[a.priority] ?? 9) - (RANK[b.priority] ?? 9);
 
 const line = (task) =>
-  `${task.priority === 'urgent' ? '🔴 ' : ''}${formatHcmTime(task.due_at)} ${clip(task.title, 70)}`;
+  `${task.priority === 'urgent' ? '🔴 ' : ''}${formatHcmTime(task.due_at)} ${nameOf(task, 70)}`;
 
 function listLines(tasks, max = 3) {
   const sorted = [...tasks].sort(byUrgencyThenTime);
@@ -106,11 +136,14 @@ export function buildSlotReminder(slot, tasks, now = new Date()) {
   const overdue = tasks.filter(
     (t) => t.status !== 'done' && !isEvent(t) && new Date(t.due_at).getTime() < dayStart
   );
-  const delegated = [...open, ...overdue].filter(isDelegated).length;
+  const delegated = [...open, ...overdue].filter(isDelegated);
 
   const notes = [];
   if (overdue.length > 0) notes.push(`⚠ ${overdue.length} việc quá hạn từ hôm trước`);
-  if (delegated > 0) notes.push(`👤 ${delegated} việc bạn đã giao cần hỏi lại tiến độ`);
+  if (delegated.length > 0) {
+    const people = peopleLabel(delegated);
+    notes.push(`👤 ${delegated.length} việc bạn đã giao chưa xong${people ? `: ${people}` : ''}`);
+  }
 
   // Cuối tuần chỉ nhắc khi trong ngày thật sự có việc
   const worthIt = open.length + events.length > 0 || (!isWeekend && overdue.length > 0);
@@ -188,7 +221,7 @@ export function buildSoonReminders(tasks, now = new Date()) {
   }
   return tasks.map((t) => {
     const minutes = Math.max(1, Math.round((new Date(t.due_at) - now) / MINUTE));
-    const what = isEvent(t) ? 'Bắt đầu' : isDelegated(t) ? 'Việc đã giao, hạn' : 'Hạn';
+    const what = isEvent(t) ? 'Bắt đầu' : isDelegated(t) ? `Việc đã giao${assigneeOf(t) ? ` cho ${clip(assigneeOf(t), 40)}` : ''}, hạn` : 'Hạn';
     return {
       ...common,
       title: `⏰ Còn ${minutes} phút: ${clip(t.title, 90)}`,
