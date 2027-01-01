@@ -115,7 +115,23 @@ describe('nội dung nhắc', () => {
     assert.ok(r.body.startsWith('🔴 17:00 Trả lời công văn\n08:00 Họp giao ban'), r.body);
     assert.ok(r.body.includes('…và 1 mục khác'));
     assert.ok(r.body.includes('⚠ 1 việc quá hạn'));
-    assert.ok(r.body.includes('👤 1 việc bạn đã giao'));
+    assert.ok(r.body.includes('👤 1 việc bạn đã giao chưa xong: Chị Hoa'), r.body);
+  });
+
+  it('việc đã giao: ghi rõ giao cho ai', () => {
+    const given = [
+      task('2027-01-04T17:00', '[Đã giao] (Số 12/UBND ngày 27/10/2026) V/v kiểm kê kho sách', { assignee: 'Lê Văn Chín' }),
+      task('2027-01-02T17:00', '[Đã giao] Lập danh mục', { assignee: 'Lê Văn Chín' }),
+      task('2027-01-02T17:00', '[Đã giao] Tổng hợp số liệu', { description: 'Người giao: An · Người thực hiện: Trần Thị B · Tình trạng: Chưa xong' }),
+      task('2027-01-02T17:00', '[Đã giao] Việc không rõ người'),
+    ];
+    const r = buildSlotReminder('morning', given, vn('2027-01-04T07:00'));
+    assert.ok(r.body.includes('17:00 V/v kiểm kê kho sách (giao Lê Văn Chín)'), r.body);
+    assert.ok(r.body.includes('👤 4 việc bạn đã giao chưa xong: Lê Văn Chín (2), Trần Thị B'), r.body);
+    const soon = buildSoonReminders(given.slice(0, 1), vn('2027-01-04T16:40'))[0];
+    assert.ok(soon.body.startsWith('Việc đã giao cho Lê Văn Chín, hạn 17:00'), soon.body);
+    const mine = task('2027-01-04T17:00', 'Nộp báo cáo', { description: 'Người thực hiện: Tôi' });
+    assert.ok(!buildSlotReminder('morning', [mine], vn('2027-01-04T07:00')).body.includes('giao'));
   });
 
   it('trưa: bỏ cuộc họp đã qua', () => {
