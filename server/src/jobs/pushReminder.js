@@ -1,118 +1,203 @@
 /**
- * Push Reminder Job
- * Chạy mỗi 5 phút, kiểm tra task nào đến hạn trong 30 phút tới và chưa được push.
- * Gửi Web Push tới tất cả subscription của user đó.
+ * Push Reminder Job — chạy mỗi 5 phút, làm 2 việc:
+ * 1. Nhắc theo khung giờ: sáng, cuối giờ trưa, cuối ngày (mỗi khung 1 lần/ngày).
+ * 2. Nhắc trước 30 phút cho từng việc / cuộc họp.
+ *
+ * Mỗi lượt đều xét lại "đã tới giờ mà chưa gửi?", nên server ngủ hay khởi động lại
+ * đúng giờ nhắc thì vẫn gửi bù được.
  */
 import cron from 'node-cron';
 import { env } from '../config/env.js';
 import { getSupabaseAdmin } from '../config/supabase.js';
+import {
+  buildSlotReminder,
+  buildSoonReminders,
+  buildUrgentAlert,
+  isSlotDue,
+  mergePushPrefs,
+  needsSoonReminder,
+  SLOTS,
+} from '../services/reminders.js';
 import { sendPushToMany } from '../services/webpush.js';
-import { HCM_TIMEZONE } from '../utils/timezone.js';
+import { getHcmDayBounds, HCM_TIMEZONE } from '../utils/timezone.js';
 
-const REMIND_BEFORE_MS = 30 * 60 * 1000; // 30 phút
-const WINDOW_MS = 5 * 60 * 1000;         // quét mỗi 5 phút
 const CRON_EXPR = '*/5 * * * *';
+const DAY = 24 * 60 * 60 * 1000;
+const SLOT_TTL_SECONDS = 3 * 60 * 60;
 
 let scheduledTask = null;
+let running = false;
 
-export async function runPushReminderOnce(referenceDate = new Date()) {
-  if (!env.isWebPushConfigured) return { skipped: true, reason: 'vapid_not_configured' };
-  if (!env.isSupabaseConfigured) return { skipped: true, reason: 'supabase_not_configured' };
+/** Lấy việc cần cho lời nhắc của 1 user: 60 ngày trước → 4 ngày tới. */
+export async function loadReminderTasks(supabase, userId, now = new Date()) {
+  const { startIso, endIso } = getHcmDayBounds(now);
+  const from = new Date(new Date(startIso).getTime() - 60 * DAY).toISOString();
+  const to = new Date(new Date(endIso).getTime() + 4 * DAY).toISOString();
 
-  const supabase = getSupabaseAdmin();
-  const now = referenceDate.getTime();
-
-  // Cửa sổ: task đến hạn trong [now + 25 phút, now + 30 phút]
-  // → tránh gửi trùng khi job chạy liên tiếp 2 lần
-  const windowStart = new Date(now + REMIND_BEFORE_MS - WINDOW_MS).toISOString();
-  const windowEnd = new Date(now + REMIND_BEFORE_MS).toISOString();
-
-  // Lấy tất cả task chưa done, đến hạn trong cửa sổ, chưa gửi push hôm nay
-  const { data: tasks, error: tasksErr } = await supabase
+  // Lấy từ mới tới cũ để nếu chạm giới hạn 1000 dòng thì chỉ mất phần cũ nhất
+  const { data, error } = await supabase
     .from('tasks')
-    .select('id, user_id, title, description, due_at, priority')
-    .in('status', ['pending', 'in_progress'])
-    .gte('due_at', windowStart)
-    .lte('due_at', windowEnd)
-    .or('push_notified_at.is.null,push_notified_at.lt.' + new Date(now - 23 * 60 * 60 * 1000).toISOString());
+    .select('*')
+    .eq('user_id', userId)
+    .gte('due_at', from)
+    .lte('due_at', to)
+    .order('due_at', { ascending: false })
+    .limit(1000);
 
-  if (tasksErr) {
-    console.error('[PushReminder] Lỗi query tasks:', tasksErr.message);
-    return { skipped: false, error: tasksErr.message };
-  }
+  if (error) throw new Error(`Lỗi lấy tasks của ${userId}: ${error.message}`);
+  return data || [];
+}
 
-  if (!tasks || tasks.length === 0) return { skipped: false, sentCount: 0 };
+async function removeExpired(supabase, endpoints) {
+  if (endpoints.length === 0) return;
+  await supabase.from('push_subscriptions').delete().in('endpoint', endpoints);
+}
 
-  // Nhóm task theo user_id
-  const byUser = new Map();
-  for (const task of tasks) {
-    if (!byUser.has(task.user_id)) byUser.set(task.user_id, []);
-    byUser.get(task.user_id).push(task);
-  }
+/** Giữ chỗ trong push_log trước khi gửi, để 2 tiến trình không cùng gửi 1 lời nhắc. */
+async function claimSlot(supabase, row) {
+  const { error } = await supabase.from('push_log').insert(row);
+  if (!error) return true;
+  if (error.code === '23505') return false;
+  throw new Error(`push_log: ${error.message} (đã chạy migration_reminders.sql chưa?)`);
+}
 
-  let totalSent = 0;
-  const allExpired = [];
+async function sendSlots({ supabase, userId, subs, prefs, loadTasks, now }) {
+  const { dateKey } = getHcmDayBounds(now);
+  let sent = 0;
 
-  for (const [userId, userTasks] of byUser) {
-    // Lấy subscriptions của user
-    const { data: subs, error: subsErr } = await supabase
-      .from('push_subscriptions')
-      .select('endpoint, p256dh, auth')
-      .eq('user_id', userId);
+  for (const slot of SLOTS) {
+    if (!isSlotDue(prefs[slot], now)) continue;
 
-    if (subsErr || !subs || subs.length === 0) continue;
+    const tasks = await loadTasks();
+    if (!(await claimSlot(supabase, { user_id: userId, slot, day: dateKey }))) continue;
 
-    for (const task of userTasks) {
-      const dueTime = new Date(task.due_at).toLocaleTimeString('vi-VN', {
-        timeZone: 'Asia/Ho_Chi_Minh',
-        hour: '2-digit',
-        minute: '2-digit',
-      });
+    const payload = buildSlotReminder(slot, tasks, now);
+    if (!payload) continue;
 
-      const priorityLabel =
-        { urgent: '🔴 Hỏa tốc', high: '🟠 Cao', medium: '🟡 Bình thường', low: '🟢 Thấp' }[
-          task.priority
-        ] || task.priority;
+    const { sentCount, expiredEndpoints } = await sendPushToMany(subs, payload, {
+      ttl: SLOT_TTL_SECONDS,
+    });
+    sent += sentCount;
+    await removeExpired(supabase, expiredEndpoints);
 
-      const payload = {
-        title: `⏰ Còn 30 phút — ${task.title}`,
-        body: `${priorityLabel} · Hạn ${dueTime} (UTC+7)${task.description ? '\n' + task.description.slice(0, 80) : ''}`,
-        icon: '/icons/icon192.png',
-        badge: '/icons/badge72.png',
-        tag: `taskflow-remind-${task.id}`,
-        url: '/',
-        taskId: task.id,
-      };
-
-      const { sentCount, expiredEndpoints } = await sendPushToMany(subs, payload);
-      totalSent += sentCount;
-      allExpired.push(...expiredEndpoints);
-
-      // Đánh dấu đã push
-      if (sentCount > 0) {
-        await supabase
-          .from('tasks')
-          .update({ push_notified_at: new Date().toISOString() })
-          .eq('id', task.id);
-      }
+    // Lỗi tạm thời ở mọi thiết bị → trả chỗ, lượt sau gửi lại
+    if (sentCount === 0 && expiredEndpoints.length < subs.length) {
+      await supabase
+        .from('push_log')
+        .delete()
+        .eq('user_id', userId)
+        .eq('slot', slot)
+        .eq('day', dateKey);
     }
   }
+  return sent;
+}
 
-  // Dọn expired subscriptions
-  if (allExpired.length > 0) {
-    await supabase
-      .from('push_subscriptions')
-      .delete()
-      .in('endpoint', allExpired);
-  }
+async function sendSoon({ supabase, subs, loadTasks, now }) {
+  const soon = (await loadTasks()).filter((t) => needsSoonReminder(t, now));
+  let sent = 0;
 
-  if (totalSent > 0 || allExpired.length > 0) {
-    console.info(
-      `[PushReminder] Gửi ${totalSent} push, dọn ${allExpired.length} sub hết hạn.`
+  for (const { taskIds, ...payload } of buildSoonReminders(soon, now)) {
+    const firstDue = Math.min(
+      ...soon.filter((t) => taskIds.includes(t.id)).map((t) => new Date(t.due_at).getTime())
     );
-  }
+    // Hết giờ thì lời nhắc vô nghĩa: không giữ lại cho thiết bị đang tắt
+    const ttl = Math.max(60, Math.round((firstDue - now.getTime()) / 1000));
+    const { sentCount, expiredEndpoints } = await sendPushToMany(subs, payload, { ttl });
+    sent += sentCount;
+    await removeExpired(supabase, expiredEndpoints);
 
-  return { skipped: false, sentCount: totalSent, expiredRemoved: allExpired.length };
+    if (sentCount > 0) {
+      await supabase
+        .from('tasks')
+        .update({ push_notified_at: now.toISOString() })
+        .in('id', taskIds);
+    }
+  }
+  return sent;
+}
+
+export async function runPushReminderOnce(now = new Date()) {
+  if (!env.isWebPushConfigured) return { skipped: true, reason: 'vapid_not_configured' };
+  if (!env.isSupabaseConfigured) return { skipped: true, reason: 'supabase_not_configured' };
+  if (running) return { skipped: true, reason: 'already_running' };
+
+  running = true;
+  try {
+    const supabase = getSupabaseAdmin();
+
+    const { data: subs, error: subsErr } = await supabase
+      .from('push_subscriptions')
+      .select('user_id, endpoint, p256dh, auth');
+    if (subsErr) throw new Error(`Lỗi lấy subscriptions: ${subsErr.message}`);
+    if (!subs || subs.length === 0) return { skipped: false, sentCount: 0 };
+
+    const subsByUser = new Map();
+    for (const sub of subs) {
+      if (!subsByUser.has(sub.user_id)) subsByUser.set(sub.user_id, []);
+      subsByUser.get(sub.user_id).push(sub);
+    }
+
+    // select('*') để vẫn chạy được khi cột push_prefs chưa có
+    const { data: users, error: usersErr } = await supabase
+      .from('users')
+      .select('*')
+      .in('id', [...subsByUser.keys()]);
+    if (usersErr) throw new Error(`Lỗi lấy users: ${usersErr.message}`);
+
+    let sentCount = 0;
+    for (const user of users || []) {
+      const prefs = mergePushPrefs(user.push_prefs);
+      let cached = null;
+      const context = {
+        supabase,
+        userId: user.id,
+        subs: subsByUser.get(user.id),
+        prefs,
+        now,
+        loadTasks: () => (cached ??= loadReminderTasks(supabase, user.id, now)),
+      };
+
+      // Lỗi của 1 phần hay 1 user không được làm mất lời nhắc còn lại
+      for (const step of [sendSlots, prefs.before30 && sendSoon].filter(Boolean)) {
+        try {
+          sentCount += await step(context);
+        } catch (err) {
+          console.error('[PushReminder]', err.message);
+        }
+      }
+    }
+
+    if (sentCount > 0) console.info(`[PushReminder] Đã gửi ${sentCount} push.`);
+    return { skipped: false, sentCount };
+  } catch (err) {
+    console.error('[PushReminder]', err.message);
+    return { skipped: false, error: err.message };
+  } finally {
+    running = false;
+  }
+}
+
+/** Báo ngay khi extension vừa gửi về một mục hỏa tốc. Không bao giờ throw. */
+export async function pushUrgentTask(user, task) {
+  try {
+    if (!env.isWebPushConfigured || !mergePushPrefs(user.push_prefs).urgent) return;
+    if (new Date(task.due_at).getTime() < Date.now()) return;
+
+    const supabase = getSupabaseAdmin();
+    const { data: subs } = await supabase
+      .from('push_subscriptions')
+      .select('endpoint, p256dh, auth')
+      .eq('user_id', user.id);
+    if (!subs || subs.length === 0) return;
+
+    const { expiredEndpoints } = await sendPushToMany(subs, buildUrgentAlert(task), {
+      ttl: 12 * 60 * 60,
+    });
+    await removeExpired(supabase, expiredEndpoints);
+  } catch (err) {
+    console.error('[PushReminder] Báo mục khẩn thất bại:', err.message);
+  }
 }
 
 export function startPushReminderCron() {
@@ -121,15 +206,11 @@ export function startPushReminderCron() {
     return null;
   }
 
-  scheduledTask = cron.schedule(
-    CRON_EXPR,
-    () => {
-      runPushReminderOnce().catch((err) => {
-        console.error('[PushReminder] Lỗi không mong muốn:', err);
-      });
-    },
-    { timezone: HCM_TIMEZONE }
-  );
+  scheduledTask = cron.schedule(CRON_EXPR, () => runPushReminderOnce(), {
+    timezone: HCM_TIMEZONE,
+  });
+  // Server vừa thức dậy / vừa deploy: gửi bù ngay, không đợi lượt kế tiếp
+  runPushReminderOnce();
 
   console.info(`[PushReminder] Đã kích hoạt cron "${CRON_EXPR}" (kiểm tra mỗi 5 phút).`);
   return scheduledTask;
