@@ -29,6 +29,8 @@ const dueAtSchema = z
 
 export const priorityEnum = z.enum(['low', 'medium', 'high', 'urgent']);
 export const statusEnum = z.enum(['pending', 'in_progress', 'done']);
+export const kindEnum = z.enum(['task', 'event']);
+const assigneeSchema = z.string().trim().max(120, 'Tên người được giao tối đa 120 ký tự.');
 
 export const syncTaskSchema = z.object({
   external_id: z
@@ -54,6 +56,10 @@ export const syncTaskSchema = z.object({
   due_at: dueAtSchema,
   priority: priorityEnum.optional().default('medium'),
   status: statusEnum.optional().default('pending'),
+  kind: kindEnum.optional().nullable(),
+  assignee: assigneeSchema.optional(),
+  // Extension báo "mục này vừa đổi giờ, trước đó là…" để cập nhật mục cũ thay vì tạo mục mới
+  previous_due_at: dueAtSchema.optional(),
 });
 
 export const updateTaskSchema = z
@@ -75,6 +81,8 @@ export const updateTaskSchema = z
     due_at: dueAtSchema.optional(),
     priority: priorityEnum.optional(),
     status: statusEnum.optional(),
+    kind: kindEnum.optional().nullable(),
+    assignee: assigneeSchema.optional(),
   })
   .refine((data) => Object.keys(data).length > 0, {
     message: 'Cần cung cấp ít nhất một trường để cập nhật.',
@@ -108,6 +116,19 @@ export const uuidParamSchema = z.object({
   id: z.string().uuid('ID công việc không đúng định dạng UUID.'),
 });
 
+const slotPrefsSchema = z.object({
+  on: z.boolean(),
+  at: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Giờ nhắc phải có dạng HH:mm.'),
+});
+
+const pushPrefsSchema = z.object({
+  morning: slotPrefsSchema,
+  noon: slotPrefsSchema,
+  evening: slotPrefsSchema,
+  before30: z.boolean(),
+  urgent: z.boolean(),
+});
+
 export const updateProfileSchema = z
   .object({
     full_name: z.string().trim().max(120, 'Tên tối đa 120 ký tự.').optional(),
@@ -120,6 +141,7 @@ export const updateProfileSchema = z
       .nullable()
       .transform((v) => (v ? v : null)),
     digest_enabled: z.boolean().optional(),
+    push_prefs: pushPrefsSchema.optional(),
   })
   .refine((data) => Object.keys(data).length > 0, {
     message: 'Cần cung cấp ít nhất một trường để cập nhật.',
