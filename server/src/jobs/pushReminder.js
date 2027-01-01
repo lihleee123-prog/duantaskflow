@@ -28,10 +28,10 @@ const SLOT_TTL_SECONDS = 3 * 60 * 60;
 let scheduledTask = null;
 let running = false;
 
-/** Lấy việc cần cho lời nhắc của 1 user: 60 ngày trước → 4 ngày tới. */
+/** Lấy việc cần cho lời nhắc của 1 user: 100 ngày trước → 4 ngày tới. */
 export async function loadReminderTasks(supabase, userId, now = new Date()) {
   const { startIso, endIso } = getHcmDayBounds(now);
-  const from = new Date(new Date(startIso).getTime() - 60 * DAY).toISOString();
+  const from = new Date(new Date(startIso).getTime() - 100 * DAY).toISOString();
   const to = new Date(new Date(endIso).getTime() + 4 * DAY).toISOString();
 
   // Lấy từ mới tới cũ để nếu chạm giới hạn 1000 dòng thì chỉ mất phần cũ nhất
