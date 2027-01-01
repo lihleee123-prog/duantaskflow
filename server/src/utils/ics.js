@@ -1,3 +1,4 @@
+import { calendarEnd } from './taskKind.js';
 import { formatHcmDateTime } from './timezone.js';
 
 function escapeIcsText(value) {
@@ -75,8 +76,8 @@ const PRIORITY_LABELS = {
  */
 export function buildTaskIcs(task) {
   const startDate = new Date(task.due_at);
-  // Thời lượng mặc định 30 phút tính từ mốc deadline
-  const endDate = new Date(startDate.getTime() + 30 * 60 * 1000);
+  // Theo giờ kết thúc ghi trong mô tả; không có thì mặc định dài 30 phút
+  const endDate = calendarEnd(task);
   const now = new Date();
 
   const descriptionLines = [];
